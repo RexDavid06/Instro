@@ -5,9 +5,10 @@ from django.db import transaction
 from rest_framework.test import APITestCase
 from unittest.mock import patch
 from accounts.models import User
-from .models import Instrument, MusicianProfile, MusicianInstrument
+from .models import Instrument, MusicianProfile, MusicianInstrument, Booking
 from .models import MAX_DEMO_UPLOAD_BYTES
 from .storage import StorageAuthorizationError
+from .location import haversine_km
 class InstroApiTests(APITestCase):
     def setUp(self):
         cache.clear()
@@ -19,14 +20,77 @@ class InstroApiTests(APITestCase):
     def auth(self,user):
         response=self.client.post('/api/v1/auth/token/',{'email':user.email,'password':'StrongPassword#8'},format='json'); self.assertEqual(response.status_code,200); self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.data['access']}")
     def payload(self): return {'musician_id':self.profile.id,'client_name':'Event Host','event_name':'Evening session','event_type':'concert','event_date':(timezone.localdate()+timedelta(days=5)).isoformat(),'start_time':'18:00','end_time':'21:00','location':'Accra Arts Centre','notes':'Bring a keyboard amp.'}
+    def add_musician_profile(self,username,latitude=None,longitude=None,role='musician'):
+        user=User.objects.create_user(username=username,email=f'{username}@example.com',password='StrongPassword#8',role=role,display_name=username.title())
+        profile=MusicianProfile.objects.create(user=user,primary_instrument=self.piano,years_experience=5,bio='A complete profile for location-aware marketplace tests.',city='Accra',country='Ghana',latitude=latitude,longitude=longitude)
+        profile.instruments.set([self.piano])
+        MusicianInstrument.objects.filter(profile=profile,instrument=self.piano).update(is_primary=True)
+        return profile
     def test_registration_jwt_and_current_user(self):
         response=self.client.post('/api/v1/auth/register/',{'username':'new@example.com','email':'new@example.com','display_name':'New Client','password':'ValidPassword#33','role':'client'},format='json'); self.assertEqual(response.status_code,201)
         token=self.client.post('/api/v1/auth/token/',{'email':'new@example.com','password':'ValidPassword#33'},format='json'); self.assertEqual(token.status_code,200); self.assertIn('refresh',token.data); self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.data['access']}"); self.assertEqual(self.client.get('/api/v1/auth/me/').status_code,200)
     def test_discovery_filters_to_complete_profiles(self):
         response=self.client.get('/api/v1/musicians/'); self.assertEqual(response.status_code,200); self.assertEqual(response.data['count'],1); self.assertEqual(response.data['results'][0]['primary_instrument']['name'],'Piano')
+    def test_client_profile_is_not_listed_or_retrievable_as_a_musician(self):
+        client_profile=self.add_musician_profile('client-profile',role='client')
+        listing=self.client.get('/api/v1/musicians/')
+        self.assertEqual(listing.status_code,200)
+        self.assertEqual([item['id'] for item in listing.data['results']],[self.profile.id])
+        self.assertEqual(self.client.get(f'/api/v1/musicians/{client_profile.id}/').status_code,404)
+        self.auth(self.client_user)
+        self.assertEqual(self.client.get('/api/v1/musicians/me/profile/').status_code,403)
+    def test_nearby_musicians_are_sorted_and_exact_coordinates_are_hidden(self):
+        near=self.add_musician_profile('near-musician',latitude='0.010000',longitude='0.000000')
+        far=self.add_musician_profile('far-musician',latitude='0.100000',longitude='0.000000')
+        from .models import MusicianDemoVideo
+        MusicianDemoVideo.objects.create(profile=near,storage_path=f'users/{near.user_id}/demo.mp4',content_type='video/mp4',size_bytes=1000,duration_seconds=30)
+        with patch('marketplace.storage.signed_read_url') as signed_read_url:
+            response=self.client.post('/api/v1/musicians/nearby/',{'latitude':0,'longitude':0},format='json')
+        signed_read_url.assert_not_called()
+        self.assertEqual(response.status_code,200)
+        results=response.data['results']
+        self.assertEqual([item['id'] for item in results[:2]],[near.id,far.id])
+        self.assertAlmostEqual(results[0]['distance_km'],1.1,places=1)
+        self.assertAlmostEqual(results[1]['distance_km'],11.1,places=1)
+        self.assertIsNone(results[2]['distance_km'])
+        self.assertNotIn('latitude',results[0]); self.assertNotIn('longitude',results[0])
+    def test_nearby_radius_preserves_instrument_city_and_experience_filters(self):
+        near=self.add_musician_profile('near-piano',latitude='0.010000',longitude='0.000000')
+        self.add_musician_profile('far-piano',latitude='0.100000',longitude='0.000000')
+        response=self.client.post('/api/v1/musicians/nearby/',{'latitude':0,'longitude':0,'within_km':'5','instrument':'piano','city':'Acc','min_years':3},format='json')
+        self.assertEqual(response.status_code,200)
+        self.assertEqual([item['id'] for item in response.data['results']],[near.id])
+    def test_nearby_search_rejects_invalid_coordinates_and_radius(self):
+        bad_coords=self.client.post('/api/v1/musicians/nearby/',{'latitude':91,'longitude':0},format='json')
+        bad_radius=self.client.post('/api/v1/musicians/nearby/',{'latitude':0,'longitude':0,'within_km':'15'},format='json')
+        self.assertEqual(bad_coords.status_code,400)
+        self.assertEqual(bad_radius.status_code,400)
+    def test_distance_calculation_and_missing_coordinates(self):
+        self.assertAlmostEqual(haversine_km(0,0,0,1),111.2,places=1)
+        self.assertIsNone(haversine_km(0,0,None,None))
     def test_client_creates_and_musician_accepts(self):
         self.auth(self.client_user); created=self.client.post('/api/v1/bookings/',self.payload(),format='json'); self.assertEqual(created.status_code,201)
         self.auth(self.musician); response=self.client.post(f"/api/v1/bookings/{created.data['id']}/respond/",{'decision':'accepted'},format='json'); self.assertEqual(response.status_code,200); self.assertEqual(response.data['status'],'accepted')
+    def test_musician_cannot_book_another_musician_or_self(self):
+        another_profile=self.add_musician_profile('another-musician')
+        self.auth(self.musician)
+        for profile in (self.profile,another_profile):
+            payload=self.payload(); payload['musician_id']=profile.id
+            response=self.client.post('/api/v1/bookings/',payload,format='json')
+            self.assertEqual(response.status_code,403)
+            self.assertEqual(response.data['detail'],'Only clients can submit booking requests.')
+        self.assertEqual(Booking.objects.count(),0)
+    def test_unauthenticated_user_cannot_create_booking(self):
+        response=self.client.post('/api/v1/bookings/',self.payload(),format='json')
+        self.assertIn(response.status_code,(401,403))
+        self.assertEqual(Booking.objects.count(),0)
+    def test_client_cannot_book_profile_attached_to_client_account(self):
+        client_profile=self.add_musician_profile('client-profile',role='client')
+        self.auth(self.client_user)
+        payload=self.payload(); payload['musician_id']=client_profile.id
+        response=self.client.post('/api/v1/bookings/',payload,format='json')
+        self.assertEqual(response.status_code,400)
+        self.assertEqual(Booking.objects.count(),0)
     def test_musician_declines_and_booking_is_private(self):
         self.auth(self.client_user); created=self.client.post('/api/v1/bookings/',self.payload(),format='json'); self.auth(self.other); self.assertEqual(self.client.get(f"/api/v1/bookings/{created.data['id']}/").status_code,404)
         self.auth(self.musician); response=self.client.post(f"/api/v1/bookings/{created.data['id']}/respond/",{'decision':'declined'},format='json'); self.assertEqual(response.data['status'],'declined')
@@ -37,6 +101,15 @@ class InstroApiTests(APITestCase):
         user=User.objects.create_user(username='newmusician',email='newmusician@example.com',password='StrongPassword#8',role='musician'); self.auth(user)
         response=self.client.put('/api/v1/musicians/me/profile/',{'display_name':'New Keys','instrument_ids':[self.piano.id,self.drums.id],'primary_instrument_id':self.drums.id,'years_experience':4,'bio':'I play keys and percussion for churches, studios, and events.','city':'Kumasi','country':'Ghana'},format='json')
         self.assertEqual(response.status_code,200); self.assertEqual(response.data['primary_instrument']['name'],'Drums'); self.assertEqual(len(response.data['instruments']),2); self.assertTrue(response.data['profile_complete'])
+    def test_musician_can_set_private_location_coordinates(self):
+        self.auth(self.musician)
+        payload={'display_name':'Keys Pro','instrument_ids':[self.piano.id],'primary_instrument_id':self.piano.id,'years_experience':8,'bio':'Experienced pianist for live events and recording sessions.','city':'Accra','country':'Ghana','latitude':5.6037,'longitude':-0.187}
+        response=self.client.put('/api/v1/musicians/me/profile/',payload,format='json')
+        self.assertEqual(response.status_code,200)
+        self.profile.refresh_from_db()
+        self.assertEqual(float(self.profile.latitude),5.6037)
+        self.assertEqual(float(self.profile.longitude),-0.187)
+        self.assertNotIn('latitude',response.data); self.assertNotIn('longitude',response.data)
     @patch('marketplace.views.sign_upload',return_value=('users/1/test.mp4','https://storage.test/signed'))
     def test_demo_upload_authorization_is_musician_only(self,sign):
         self.auth(self.musician); response=self.client.post('/api/v1/media/authorize/',{'filename':'demo.mp4','content_type':'video/mp4','kind':'demo'},format='json'); self.assertEqual(response.status_code,201); self.assertEqual(response.data['bucket'],'musician-demos'); sign.assert_called_once()

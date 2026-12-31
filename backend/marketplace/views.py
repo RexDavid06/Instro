@@ -1,6 +1,7 @@
 import os, subprocess, tempfile, requests, logging
 from django.utils import timezone
 from django.http import Http404
+from django.db.models import Q
 from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -9,12 +10,14 @@ from rest_framework.exceptions import ValidationError, PermissionDenied
 from rest_framework.throttling import UserRateThrottle
 from drf_spectacular.utils import extend_schema
 from .models import Instrument, MusicianProfile, MusicianDemoVideo, Booking, MAX_DEMO_UPLOAD_BYTES
-from .serializers import InstrumentSerializer, MusicianSerializer, MusicianWriteSerializer, BookingSerializer, DashboardSerializer, UploadAuthorizeSerializer, UploadAuthorizationResultSerializer, DemoConfirmSerializer, DemoConfirmResultSerializer
+from .location import haversine_km
+from .serializers import InstrumentSerializer, MusicianSerializer, MusicianWriteSerializer, NearbyMusicianSearchSerializer, BookingSerializer, DashboardSerializer, UploadAuthorizeSerializer, UploadAuthorizationResultSerializer, DemoConfirmSerializer, DemoConfirmResultSerializer
 from .storage import sign_upload, signed_read_url, StorageAuthorizationError, BASE, KEY
 logger=logging.getLogger(__name__)
 class IsMusician(permissions.BasePermission):
     def has_permission(self,r,v): return bool(r.user.is_authenticated and r.user.role=='musician' and not r.user.is_suspended)
 class IsClient(permissions.BasePermission):
+    message='Only clients can submit booking requests.'
     def has_permission(self,r,v): return bool(r.user.is_authenticated and r.user.role=='client' and not r.user.is_suspended)
 class UploadThrottle(UserRateThrottle):
     rate='10/hour'
@@ -36,7 +39,7 @@ class InstrumentViewSet(viewsets.ReadOnlyModelViewSet): queryset=Instrument.obje
 class MusicianViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class=MusicianSerializer; permission_classes=[permissions.AllowAny]; search_fields=['user__display_name','primary_instrument__name','instruments__name','city','country']; ordering_fields=['created_at','years_experience']; ordering='-created_at'; filterset_fields=['primary_instrument__slug','country','city']
     def get_queryset(self):
-        qs=MusicianProfile.objects.filter(is_active=True,user__is_active=True,user__is_suspended=False,user__display_name__gt='',bio__gt='',city__gt='',country__gt='',instruments__isnull=False).select_related('user','primary_instrument').prefetch_related('instruments').distinct()
+        qs=MusicianProfile.objects.filter(is_active=True,user__role='musician',user__is_active=True,user__is_suspended=False,user__display_name__gt='',bio__gt='',city__gt='',country__gt='',instruments__isnull=False).select_related('user','primary_instrument').prefetch_related('instruments').distinct()
         min_years=self.request.query_params.get('min_years'); max_years=self.request.query_params.get('max_years')
         if min_years:
             try: qs=qs.filter(years_experience__gte=max(0,int(min_years)))
@@ -47,8 +50,47 @@ class MusicianViewSet(viewsets.ReadOnlyModelViewSet):
         return qs
     def list(self,request,*a,**kw):
         qs=self.filter_queryset(self.get_queryset())
+        return self._respond_with_distance(qs)
+
+    @action(detail=False,methods=['post'],url_path='nearby')
+    def nearby(self,request):
+        serializer=NearbyMusicianSearchSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data=serializer.validated_data
+        qs=self.get_queryset()
+        search=data.get('search','').strip()
+        if search:
+            qs=qs.filter(Q(user__display_name__icontains=search)|Q(primary_instrument__name__icontains=search)|Q(instruments__name__icontains=search)|Q(city__icontains=search)|Q(country__icontains=search)).distinct()
+        instrument=data.get('instrument','').strip()
+        if instrument:
+            qs=qs.filter(primary_instrument__slug=instrument)
+        city=data.get('city','').strip()
+        if city:
+            qs=qs.filter(city__icontains=city)
+        if 'min_years' in data:
+            qs=qs.filter(years_experience__gte=data['min_years'])
+        radius=float(data['within_km']) if data.get('within_km') else None
+        ordering=data.get('ordering','distance')
+        if ordering!='distance':
+            qs=qs.order_by(ordering,'pk')
+        return self._respond_with_distance(qs,(float(data['latitude']),float(data['longitude'])),radius,ordering in ('distance',''))
+
+    def _respond_with_distance(self,qs,origin=None,radius=None,nearest_first=False):
+        self.distance_by_profile={}
+        if origin is not None or radius is not None:
+            rows=[]
+            for profile in qs:
+                distance=haversine_km(*origin,float(profile.latitude),float(profile.longitude)) if origin and profile.latitude is not None and profile.longitude is not None else None
+                if distance is not None:
+                    self.distance_by_profile[profile.pk]=distance
+                if radius is None or (distance is not None and distance<=radius):
+                    rows.append((profile,distance))
+            if nearest_first:
+                rows.sort(key=lambda item:(item[1] is None,item[1] if item[1] is not None else float('inf'),item[0].pk))
+            qs=[profile for profile,_ in rows]
         page=self.paginate_queryset(qs)
-        return self.get_paginated_response(self.get_serializer(page,many=True).data)
+        serializer=self.get_serializer(page,many=True,context={**self.get_serializer_context(),'distance_by_profile':self.distance_by_profile})
+        return self.get_paginated_response(serializer.data)
     def retrieve(self,request,*a,**kw):
         obj=self.get_object()
         if not obj.is_complete: raise Http404
@@ -66,6 +108,9 @@ class MyProfileView(APIView):
     patch=put
 class BookingViewSet(viewsets.ModelViewSet):
     serializer_class=BookingSerializer; permission_classes=[permissions.IsAuthenticated]
+    def get_permissions(self):
+        if getattr(self,'action',None)=='create': return [IsClient()]
+        return super().get_permissions()
     def get_queryset(self):
         u=self.request.user
         if getattr(self,'swagger_fake_view',False): return Booking.objects.none()
