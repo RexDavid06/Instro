@@ -1,6 +1,7 @@
 import os
 import re
-from django.db import transaction
+import logging
+from django.db import IntegrityError, transaction
 from rest_framework import generics, permissions, serializers, status
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.response import Response
@@ -11,6 +12,13 @@ from .models import User
 from .serializers import RegisterSerializer, UserSerializer, EmailTokenSerializer
 from drf_spectacular.utils import extend_schema
 class AuthThrottle(AnonRateThrottle): rate='10/minute'
+logger=logging.getLogger(__name__)
+
+class GoogleMusicianSetupUnavailable(Exception):
+    pass
+
+class GoogleRoleConflict(Exception):
+    pass
 
 def verify_google_credential(credential,client_id):
     from google.auth.transport.requests import Request as GoogleRequest
@@ -52,9 +60,24 @@ def get_or_create_google_user(claims,role):
         display_name=(claims.get('name') or email.split('@',1)[0])[:120]
         user=User.objects.create_user(username=username,email=email,display_name=display_name,role=role,google_sub=subject)
         created=True
-        if user.role==User.Role.MUSICIAN:
-            from marketplace.models import MusicianProfile
-            MusicianProfile.objects.create(user=user,primary_instrument_id=1,bio='',city='',country='')
+    elif user.role != role:
+        raise GoogleRoleConflict
+
+    if user.role==User.Role.MUSICIAN:
+        from marketplace.models import Instrument, MusicianProfile
+        if not MusicianProfile.objects.filter(user=user).exists():
+            instrument=Instrument.objects.filter(is_active=True).order_by('pk').first()
+            if instrument is None:
+                raise GoogleMusicianSetupUnavailable
+            MusicianProfile.objects.get_or_create(
+                user=user,
+                defaults={
+                    'primary_instrument':instrument,
+                    'bio':'',
+                    'city':'',
+                    'country':'',
+                },
+            )
     return user,created
 
 class GoogleAuthView(APIView):
@@ -82,7 +105,18 @@ class GoogleAuthView(APIView):
         if not subject or not email or claims.get('email_verified') is not True:
             return Response({'detail':'Google must provide a verified email address.'},status=status.HTTP_400_BAD_REQUEST)
 
-        user,created=get_or_create_google_user(claims,serializer.validated_data['role'])
+        try:
+            user,created=get_or_create_google_user(claims,serializer.validated_data['role'])
+        except GoogleMusicianSetupUnavailable:
+            return Response({'detail':'Musician registration is temporarily unavailable. Please try again later.'},status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except GoogleRoleConflict:
+            return Response({'detail':'This Google account already belongs to an Instro account with a different role.'},status=status.HTTP_409_CONFLICT)
+        except IntegrityError:
+            logger.exception('Google sign-in could not complete account setup.')
+            return Response({'detail':'Google sign-in could not complete account setup. Please try again.'},status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except Exception:
+            logger.exception('Unexpected error while completing Google sign-in.')
+            return Response({'detail':'Google sign-in could not be completed right now.'},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         if user is None:
             return Response({'detail':'An Instro account already uses this email. Sign in with that account, then connect Google in account settings.'},status=status.HTTP_409_CONFLICT)
 
