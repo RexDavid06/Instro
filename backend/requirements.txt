@@ -7,5 +7,6 @@ drf-spectacular>=0.28,<1.0
 dj-database-url>=2.2,<3.0
 psycopg>=3.2,<4.0
 requests>=2.32,<3.0
+google-auth>=2.30,<3.0
 gunicorn>=23,<24
 python-dotenv>=1.0,<2.0

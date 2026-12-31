@@ -1,12 +1,22 @@
-from rest_framework import generics, permissions, serializers
+import os
+import re
+from django.db import transaction
+from rest_framework import generics, permissions, serializers, status
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+from rest_framework_simplejwt.tokens import RefreshToken
 from .models import User
 from .serializers import RegisterSerializer, UserSerializer, EmailOrUsernameTokenSerializer
 from drf_spectacular.utils import extend_schema
 class AuthThrottle(AnonRateThrottle): rate='10/minute'
+
+def verify_google_credential(credential,client_id):
+    from google.auth.transport.requests import Request as GoogleRequest
+    from google.oauth2 import id_token
+    return id_token.verify_oauth2_token(credential,GoogleRequest(),audience=client_id)
+
 class TokenLoginView(TokenObtainPairView):
     serializer_class=EmailOrUsernameTokenSerializer; permission_classes=[permissions.AllowAny]; throttle_classes=[AuthThrottle]
 class TokenRefreshThrottledView(TokenRefreshView):
@@ -18,6 +28,100 @@ class RegisterView(generics.CreateAPIView):
         if user.role=='musician':
             from marketplace.models import MusicianProfile
             MusicianProfile.objects.create(user=user,primary_instrument_id=1,bio='',city='',country='')
+
+class GoogleAuthSerializer(serializers.Serializer):
+    credential=serializers.CharField(trim_whitespace=True)
+    role=serializers.ChoiceField(choices=User.Role.choices,required=False,default=User.Role.CLIENT)
+
+@transaction.atomic
+def get_or_create_google_user(claims,role):
+    subject=claims['sub']
+    email=claims['email'].strip().lower()
+    user=User.objects.filter(google_sub=subject).first()
+    created=False
+    if user is None:
+        user=User.objects.filter(email__iexact=email).first()
+        if user:
+            return None,False
+        base=re.sub(r'[^a-zA-Z0-9@.+_-]','',email.split('@',1)[0])[:130] or 'googleuser'
+        username=base
+        suffix=1
+        while User.objects.filter(username__iexact=username).exists():
+            username=f'{base[:140-len(str(suffix))]}{suffix}'
+            suffix+=1
+        display_name=(claims.get('name') or email.split('@',1)[0])[:120]
+        user=User.objects.create_user(username=username,email=email,display_name=display_name,role=role,google_sub=subject)
+        created=True
+        if user.role==User.Role.MUSICIAN:
+            from marketplace.models import MusicianProfile
+            MusicianProfile.objects.create(user=user,primary_instrument_id=1,bio='',city='',country='')
+    return user,created
+
+class GoogleAuthView(APIView):
+    permission_classes=[permissions.AllowAny]
+    throttle_classes=[AuthThrottle]
+    serializer_class=GoogleAuthSerializer
+
+    def post(self,request):
+        serializer=self.serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        client_id=os.getenv('GOOGLE_CLIENT_ID','').strip()
+        if not client_id:
+            return Response({'detail':'Google sign-in is not configured.'},status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        try:
+            claims=verify_google_credential(serializer.validated_data['credential'],client_id)
+        except ValueError:
+            return Response({'detail':'Google credential is invalid or expired.'},status=status.HTTP_400_BAD_REQUEST)
+        except ImportError:
+            return Response({'detail':'Google sign-in is unavailable on this server.'},status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except Exception:
+            return Response({'detail':'Google sign-in could not be verified right now.'},status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        subject=claims.get('sub')
+        email=claims.get('email')
+        if not subject or not email or claims.get('email_verified') is not True:
+            return Response({'detail':'Google must provide a verified email address.'},status=status.HTTP_400_BAD_REQUEST)
+
+        user,created=get_or_create_google_user(claims,serializer.validated_data['role'])
+        if user is None:
+            return Response({'detail':'An Instro account already uses this email. Sign in with that account, then connect Google in account settings.'},status=status.HTTP_409_CONFLICT)
+
+        if not user.is_active or user.is_suspended:
+            return Response({'detail':'This account is unavailable.'},status=status.HTTP_403_FORBIDDEN)
+        refresh=RefreshToken.for_user(user)
+        return Response({'access':str(refresh.access_token),'refresh':str(refresh),'user':UserSerializer(user).data,'created':created})
+
+class GoogleLinkView(APIView):
+    permission_classes=[permissions.IsAuthenticated]
+    throttle_classes=[AuthThrottle]
+    serializer_class=GoogleAuthSerializer
+
+    def post(self,request):
+        serializer=self.serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        client_id=os.getenv('GOOGLE_CLIENT_ID','').strip()
+        if not client_id:
+            return Response({'detail':'Google sign-in is not configured.'},status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        try:
+            claims=verify_google_credential(serializer.validated_data['credential'],client_id)
+        except ValueError:
+            return Response({'detail':'Google credential is invalid or expired.'},status=status.HTTP_400_BAD_REQUEST)
+        except ImportError:
+            return Response({'detail':'Google sign-in is unavailable on this server.'},status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except Exception:
+            return Response({'detail':'Google sign-in could not be verified right now.'},status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        email=(claims.get('email') or '').strip().lower()
+        if not claims.get('sub') or not email or claims.get('email_verified') is not True:
+            return Response({'detail':'Google must provide a verified email address.'},status=status.HTTP_400_BAD_REQUEST)
+        if not request.user.email or request.user.email.lower()!=email:
+            return Response({'detail':'Sign in with the Google account that matches your Instro email.'},status=status.HTTP_400_BAD_REQUEST)
+        linked=User.objects.filter(google_sub=claims['sub']).exclude(pk=request.user.pk).exists()
+        if linked or (request.user.google_sub and request.user.google_sub!=claims['sub']):
+            return Response({'detail':'This Google account is already linked to another Instro account.'},status=status.HTTP_409_CONFLICT)
+        request.user.google_sub=claims['sub']
+        request.user.save(update_fields=['google_sub'])
+        return Response(UserSerializer(request.user).data)
+
 class MeView(APIView):
     serializer_class=UserSerializer
     permission_classes=[permissions.IsAuthenticated]

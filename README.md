@@ -44,6 +44,19 @@ npm run dev
 
 Open `http://localhost:5173`. `VITE_API_URL` defaults to the local Django API. `VITE_SUPABASE_URL` is used to display public avatar URLs and is safe to expose. Never add a service-role key to frontend variables.
 
+### Google authentication
+
+Create a **Web application** OAuth client ID in Google Cloud Console. Add `http://localhost:5173` and the production frontend origin (for example, `https://instro.onrender.com`) to its authorized JavaScript origins. This integration uses Google Identity Services' ID-token button; it does not need a redirect URI.
+
+Set the same client ID in both environments:
+
+- Frontend build environment: `VITE_GOOGLE_CLIENT_ID`
+- Django backend environment: `GOOGLE_CLIENT_ID`
+
+For local development, put the frontend value in `frontend/.env.local` and the backend value in `backend/.env`. On Render, set `VITE_GOOGLE_CLIENT_ID` on the Static Site and `GOOGLE_CLIENT_ID` on the Django Web Service, then redeploy both. The client ID is public browser configuration; do not put a Google client secret in the frontend. Run `python manage.py migrate` after deploying the backend to add the Google subject field.
+
+The Google button is available on both login and registration. New users who register through Google receive the selected role. Google sign-in does not silently claim an existing password account by email: sign in with that account first, then connect Google from Account Settings. Existing account roles stay unchanged.
+
 ## Supabase setup
 
 1. Create a Supabase project and copy its project URL and database password.
@@ -58,7 +71,7 @@ The frontend uploads directly using short-lived Supabase signed upload URLs; the
 
 ## API outline
 
-- `POST /api/v1/auth/register/`, `POST /auth/token/`, `POST /auth/token/refresh/`, `GET/PATCH /auth/me/`
+- `POST /api/v1/auth/register/`, `POST /api/v1/auth/google/`, authenticated `POST /api/v1/auth/google/link/`, `POST /auth/token/`, `POST /auth/token/refresh/`, `GET/PATCH /auth/me/`
 - `GET /instruments/`
 - `GET /musicians/` with `search`, `primary_instrument__slug`, `city`, `country`, `min_years`, `max_years`, `ordering`, and `page`
 - `GET /musicians/{id}/`

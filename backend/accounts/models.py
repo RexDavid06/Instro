@@ -7,4 +7,5 @@ class User(AbstractUser):
     role=models.CharField(max_length=12,choices=Role.choices)
     display_name=models.CharField(max_length=120,blank=True)
     is_suspended=models.BooleanField(default=False)
+    google_sub=models.CharField(max_length=255,blank=True,null=True,unique=True)
     def __str__(self): return self.display_name or self.username
