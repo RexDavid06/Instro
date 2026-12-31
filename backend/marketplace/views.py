@@ -1,4 +1,4 @@
-import os, subprocess, tempfile, requests
+import os, subprocess, tempfile, requests, logging
 from django.utils import timezone
 from django.http import Http404
 from rest_framework import permissions, viewsets
@@ -8,14 +8,30 @@ from rest_framework.views import APIView
 from rest_framework.exceptions import ValidationError, PermissionDenied
 from rest_framework.throttling import UserRateThrottle
 from drf_spectacular.utils import extend_schema
-from .models import Instrument, MusicianProfile, MusicianDemoVideo, Booking
+from .models import Instrument, MusicianProfile, MusicianDemoVideo, Booking, MAX_DEMO_UPLOAD_BYTES
 from .serializers import InstrumentSerializer, MusicianSerializer, MusicianWriteSerializer, BookingSerializer, DashboardSerializer, UploadAuthorizeSerializer, UploadAuthorizationResultSerializer, DemoConfirmSerializer, DemoConfirmResultSerializer
-from .storage import sign_upload, signed_read_url, BASE, KEY
+from .storage import sign_upload, signed_read_url, StorageAuthorizationError, BASE, KEY
+logger=logging.getLogger(__name__)
 class IsMusician(permissions.BasePermission):
     def has_permission(self,r,v): return bool(r.user.is_authenticated and r.user.role=='musician' and not r.user.is_suspended)
 class IsClient(permissions.BasePermission):
     def has_permission(self,r,v): return bool(r.user.is_authenticated and r.user.role=='client' and not r.user.is_suspended)
-class UploadThrottle(UserRateThrottle): rate='10/hour'
+class UploadThrottle(UserRateThrottle):
+    rate='10/hour'
+
+    def allow_request(self,request,view):
+        self.key=self.get_cache_key(request,view)
+        if self.key is None: return True
+        self.history=self.cache.get(self.key,[])
+        self.now=self.timer()
+        while self.history and self.history[-1]<=self.now-self.duration:
+            self.history.pop()
+        return len(self.history)<self.num_requests
+
+    def record_success(self):
+        if self.key is None: return
+        self.history.insert(0,self.now)
+        self.cache.set(self.key,self.history,self.duration)
 class InstrumentViewSet(viewsets.ReadOnlyModelViewSet): queryset=Instrument.objects.filter(is_active=True); serializer_class=InstrumentSerializer; permission_classes=[permissions.AllowAny]
 class MusicianViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class=MusicianSerializer; permission_classes=[permissions.AllowAny]; search_fields=['user__display_name','primary_instrument__name','instruments__name','city','country']; ordering_fields=['created_at','years_experience']; ordering='-created_at'; filterset_fields=['primary_instrument__slug','country','city']
@@ -104,6 +120,9 @@ class UploadAuthorizeView(APIView):
     serializer_class=UploadAuthorizeSerializer
     permission_classes=[IsMusician]
     throttle_classes=[UploadThrottle]
+    def get_throttles(self):
+        self.upload_throttle=UploadThrottle()
+        return [self.upload_throttle]
     @extend_schema(request=UploadAuthorizeSerializer,responses=UploadAuthorizationResultSerializer)
     def post(self,r):
         name=r.data.get('filename',''); typ=r.data.get('content_type',''); kind=r.data.get('kind','demo')
@@ -114,7 +133,13 @@ class UploadAuthorizeView(APIView):
             if typ not in ('image/jpeg','image/png','image/webp'): raise ValidationError({'content_type':'Use JPEG, PNG, or WebP.'})
             bucket='musician-avatars'
         else: raise ValidationError({'kind':'Unknown upload type.'})
-        path,url=sign_upload(bucket,name,typ,user_id=r.user.id)
+        try:
+            path,url=sign_upload(bucket,name,typ,user_id=r.user.id)
+        except StorageAuthorizationError as exc:
+            logger.error('Media upload authorization failed: category=%s upstream_status=%s',exc.category,exc.upstream_status or 'none')
+            detail='Uploads are not configured on the server. Please contact support.' if exc.category.endswith('_missing') else 'Storage could not authorize this upload. Please try again later.'
+            return Response({'detail':detail},status=503)
+        self.upload_throttle.record_success()
         return Response({'path':path,'signed_url':url,'bucket':bucket},status=201)
 class DemoConfirmView(APIView):
     serializer_class=DemoConfirmSerializer
@@ -122,7 +147,7 @@ class DemoConfirmView(APIView):
     @extend_schema(request=DemoConfirmSerializer,responses=DemoConfirmResultSerializer)
     def post(self,r):
         path=r.data.get('path'); size=r.data.get('size_bytes'); typ=r.data.get('content_type')
-        if not path or not path.startswith(f'users/{r.user.id}/') or typ not in ('video/mp4','video/webm','video/quicktime','video/ogg') or not isinstance(size,int) or size<=0 or size>100*1024*1024: raise ValidationError('Invalid uploaded file metadata.')
+        if not path or not path.startswith(f'users/{r.user.id}/') or typ not in ('video/mp4','video/webm','video/quicktime','video/ogg') or not isinstance(size,int) or size<=0 or size>MAX_DEMO_UPLOAD_BYTES: raise ValidationError('Invalid uploaded file metadata.')
         if not BASE or not KEY: raise ValidationError('Storage is not configured.')
         url=f'{BASE}/storage/v1/object/musician-demos/{path}'
         try:
@@ -132,7 +157,7 @@ class DemoConfirmView(APIView):
                 actual=0
                 for chunk in resp.iter_content(1024*1024):
                     actual+=len(chunk)
-                    if actual>100*1024*1024: raise ValidationError('Video exceeds 100 MB.')
+                    if actual>MAX_DEMO_UPLOAD_BYTES: raise ValidationError('Video exceeds the 45 MB limit.')
                     f.write(chunk)
                 f.flush()
                 if actual==0 or abs(actual-size)>max(1024,size*.02): raise ValidationError('Uploaded file size did not match.')

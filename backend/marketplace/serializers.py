@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import Instrument, MusicianProfile, Booking
+from .models import Instrument, MusicianProfile, Booking, MAX_DEMO_UPLOAD_BYTES
 class InstrumentSerializer(serializers.ModelSerializer):
     class Meta: model=Instrument; fields=['id','name','slug']
 class MusicianSerializer(serializers.ModelSerializer):
@@ -73,7 +73,7 @@ class UploadAuthorizationResultSerializer(serializers.Serializer):
     bucket=serializers.CharField()
 class DemoConfirmSerializer(serializers.Serializer):
     path=serializers.CharField()
-    size_bytes=serializers.IntegerField(min_value=1,max_value=100*1024*1024)
+    size_bytes=serializers.IntegerField(min_value=1,max_value=MAX_DEMO_UPLOAD_BYTES)
     content_type=serializers.ChoiceField(choices=['video/mp4','video/webm','video/quicktime','video/ogg'])
 class DemoConfirmResultSerializer(serializers.Serializer):
     url=serializers.URLField(allow_null=True)

@@ -4,6 +4,8 @@ from django.db import models
 from django.db.models import Q
 from django.utils import timezone
 
+MAX_DEMO_UPLOAD_BYTES=45*1024*1024
+
 class Instrument(models.Model):
     name=models.CharField(max_length=80,unique=True)
     slug=models.SlugField(unique=True)
@@ -46,7 +48,7 @@ class MusicianDemoVideo(models.Model):
     created_at=models.DateTimeField(auto_now_add=True)
     def clean(self):
         if self.duration_seconds>60: raise ValidationError('Demo videos cannot exceed 60 seconds.')
-        if self.size_bytes>100*1024*1024: raise ValidationError('Video exceeds the 100 MB limit.')
+        if self.size_bytes>MAX_DEMO_UPLOAD_BYTES: raise ValidationError('Video exceeds the 45 MB limit.')
 
 class Booking(models.Model):
     class Status(models.TextChoices):

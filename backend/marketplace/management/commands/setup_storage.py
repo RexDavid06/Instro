@@ -1,9 +1,10 @@
 import requests
 from django.core.management.base import BaseCommand, CommandError
+from marketplace.models import MAX_DEMO_UPLOAD_BYTES
 from marketplace.storage import BASE, KEY, configured, headers
 BUCKETS=[
  {'id':'musician-avatars','name':'musician-avatars','public':True,'file_size_limit':5*1024*1024,'allowed_mime_types':['image/jpeg','image/png','image/webp']},
- {'id':'musician-demos','name':'musician-demos','public':False,'file_size_limit':45*1024*1024,'allowed_mime_types':['video/mp4','video/webm','video/quicktime','video/ogg']},
+ {'id':'musician-demos','name':'musician-demos','public':False,'file_size_limit':MAX_DEMO_UPLOAD_BYTES,'allowed_mime_types':['video/mp4','video/webm','video/quicktime','video/ogg']},
 ]
 class Command(BaseCommand):
     help='Create or verify Instro Supabase Storage buckets.'

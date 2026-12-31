@@ -63,8 +63,8 @@ The Google button is available on both login and registration. New users who reg
 2. Set `DATABASE_URL` to the project's direct PostgreSQL connection string (port 5432), URL-encoding special characters in the password. For IPv4-only hosts, use the provider's session pooler connection details instead.
 3. Set `SUPABASE_URL` and the **service-role key** in the backend environment only. Set `DB_SSL_REQUIRE=true`.
 4. Create two Storage buckets: `musician-avatars` and `musician-demos`. Keep `musician-demos` private. `musician-avatars` is public so profile cards can load images without per-card signed URL requests.
-5. Run `python manage.py setup_storage` from `backend/` to create both buckets with the expected public/private visibility, size limits, and MIME types. Existing buckets are reported for manual settings review. Configure bucket limits: avatar images 5 MB and `image/jpeg`, `image/png`, `image/webp`; demo videos 100 MB and `video/mp4`, `video/webm`, `video/quicktime`, `video/ogg`.
-6. The backend signs uploads using the service role. Upload paths are namespaced per user. Demo playback URLs are signed for 15 minutes. Install `ffprobe` on the backend host; demo confirmation downloads the uploaded object and checks its actual duration using `ffprobe` before making it active.
+5. Run `python manage.py setup_storage` from `backend/` to create both buckets with the expected public/private visibility, size limits, and MIME types. Existing buckets are reported for manual settings review and are not modified. Configure bucket limits: avatar images 5 MB and `image/jpeg`, `image/png`, `image/webp`; private demo videos 45 MiB and `video/mp4`, `video/webm`, `video/quicktime`, `video/ogg`.
+6. The backend signs uploads using the service role. Upload paths are namespaced per user. Demo playback URLs are signed for 15 minutes. Demo confirmation downloads the uploaded object and checks its actual size and duration with `ffprobe` before making it active. Render's native runtime includes FFmpeg and its `ffprobe` utility; set `FFPROBE_PATH` only if deploying to a host where it is not on `PATH`.
 7. Run Django migrations and `seed_instruments` against the Supabase database.
 
 The frontend uploads directly using short-lived Supabase signed upload URLs; the service-role key stays on the backend. Profile avatars use the public bucket URL. Demos stay private and are delivered with signed read URLs.
@@ -114,7 +114,7 @@ Free-tier limits and availability differ by provider and can change; monitor dat
 - **CORS error:** Add the exact frontend origin to `CORS_ALLOWED_ORIGINS` and restart Django.
 - **Database connection failure:** Check the URL, escaped password characters, SSL requirement, and host networking. The direct DB host may require IPv6; use Supabase's session pooler when necessary.
 - **Uploads fail:** Confirm the exact bucket names, file size and content-type limits, `SUPABASE_URL`, and backend-only service-role key.
-- **Demo cannot be verified:** Install `ffprobe` on the backend host and set `FFPROBE_PATH` if it is not on `PATH`.
+- **Demo cannot be verified:** Confirm `ffprobe -version` works in the backend environment and set `FFPROBE_PATH` if the executable is not on `PATH`.
 - **Profile is not discoverable:** Fill the display name, instrument selection including the primary instrument, biography, city, and country.
 
 ## Security notes
