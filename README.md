@@ -85,7 +85,27 @@ The frontend uploads directly using short-lived Supabase signed upload URLs; the
 
 Build the frontend with `npm run build` and deploy `frontend/dist` to Vercel or another static host. Set `VITE_API_URL` to the deployed API base and `VITE_SUPABASE_URL` to the Supabase project URL.
 
-Run Django on a Python host with `gunicorn instro.wsgi:application` from `backend/`. Configure the backend environment variables from `backend/.env.example`, set `DJANGO_DEBUG=false`, set production `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, and `CORS_ALLOWED_ORIGINS`, then run migrations and `collectstatic`. Ensure the host includes `ffprobe` for video confirmation. Configure TLS and use the host's recommended PostgreSQL network settings. No deployment has been performed by this repository setup.
+For Render, set the service Root Directory to `backend`. The committed `Procfile` runs migrations, bootstraps the initial admin when needed, collects Django static files, and then starts Gunicorn. If the Render dashboard has a Start Command override, use:
+
+```bash
+python manage.py migrate --noinput && python manage.py bootstrap_admin && python manage.py collectstatic --noinput && gunicorn instro.wsgi:application
+```
+
+Set `DJANGO_DEBUG=false`, a unique production `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS=instro-backend-1sf2.onrender.com`, the production Supabase `DATABASE_URL`, and `DB_SSL_REQUIRE=true`. Keep the existing application settings for CORS, Google sign-in, and Supabase Storage as needed. WhiteNoise serves the collected Django admin assets through the same Render service. Configure TLS and use the host's recommended PostgreSQL network settings.
+
+### Create a production admin account
+
+Set these backend-only Render environment variables before the next deploy:
+
+```text
+DJANGO_SUPERUSER_USERNAME=<the admin login name you choose>
+DJANGO_SUPERUSER_EMAIL=<the admin email you control>
+DJANGO_SUPERUSER_PASSWORD=<a unique strong password>
+```
+
+On startup, `bootstrap_admin` creates the first Django superuser with those credentials and the ordinary `client` marketplace role. Django superuser status grants the admin permissions; it does not add an admin role to public registration. If any superuser already exists in the production database, the command reports that fact and leaves every account and password unchanged. After confirming the first admin can log in, you can remove `DJANGO_SUPERUSER_PASSWORD` from Render; subsequent starts will see the existing superuser and skip credential validation. Never put real credentials in GitHub, the README, or frontend variables.
+
+Open [https://instro-backend-1sf2.onrender.com/admin/](https://instro-backend-1sf2.onrender.com/admin/) and log in with the configured username and password. The admin uses Django's session authentication and CSRF protection over HTTPS.
 
 Free-tier limits and availability differ by provider and can change; monitor database, storage, and egress usage.
 
