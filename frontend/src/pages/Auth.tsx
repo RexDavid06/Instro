@@ -32,11 +32,12 @@ export function AuthPage({mode}:{mode:'login'|'register'}){
     setBusy(true);
     setError('');
     try{
-      const {data}=await api.post('/auth/google/',{credential,role});
+      const payload=register?{credential,role}:{credential};
+      const {data}=await api.post('/auth/google/',payload);
       localStorage.setItem('instro_access',data.access);
       localStorage.setItem('instro_refresh',data.refresh);
       setUser(data.user as User);
-      navigate('/dashboard');
+      navigate('/dashboard',{replace:true});
     }catch(err){setError(errorMessage(err))}
     finally{setBusy(false)}
   },[navigate,register,role,setUser]);

@@ -13,6 +13,8 @@ declare global { interface Window { google?:GoogleIdentityServices } }
 
 export function GoogleSignIn({clientId,disabled,onCredential}:{clientId?:string;disabled:boolean;onCredential:(credential:string)=>Promise<void>}){
   const target=useRef<HTMLDivElement>(null);
+  const onCredentialRef=useRef(onCredential);
+  onCredentialRef.current=onCredential;
   const [message,setMessage]=useState('');
 
   useEffect(()=>{
@@ -22,7 +24,7 @@ export function GoogleSignIn({clientId,disabled,onCredential}:{clientId?:string;
       if(!active||!target.current||!window.google)return;
       window.google.accounts.id.initialize({
         client_id:clientId,
-        callback:response=>{if(active&&response.credential)void onCredential(response.credential)},
+        callback:response=>{if(active&&response.credential)void onCredentialRef.current(response.credential)},
         error_callback:()=>{if(active)setMessage('Google sign-in could not open. Please try again.')},
       });
       target.current.replaceChildren();
@@ -45,7 +47,7 @@ export function GoogleSignIn({clientId,disabled,onCredential}:{clientId?:string;
     script.addEventListener('load',handleLoad);
     script.addEventListener('error',handleError);
     return()=>{active=false;script?.removeEventListener('load',handleLoad);script?.removeEventListener('error',handleError)};
-  },[clientId,onCredential]);
+  },[clientId]);
 
   return <div className="google-auth"><div ref={target} aria-disabled={disabled} style={disabled?{opacity:0.55,pointerEvents:'none'}:undefined}/>{message&&<small role="status">{message}</small>}</div>;
 }

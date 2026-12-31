@@ -17,7 +17,10 @@ logger=logging.getLogger(__name__)
 class GoogleMusicianSetupUnavailable(Exception):
     pass
 
-class GoogleRoleConflict(Exception):
+class GoogleAccountConflict(Exception):
+    pass
+
+class GoogleRoleRequired(Exception):
     pass
 
 def verify_google_credential(credential,client_id):
@@ -39,29 +42,39 @@ class RegisterView(generics.CreateAPIView):
 
 class GoogleAuthSerializer(serializers.Serializer):
     credential=serializers.CharField(trim_whitespace=True)
-    role=serializers.ChoiceField(choices=User.Role.choices,required=False,default=User.Role.CLIENT)
+    role=serializers.ChoiceField(choices=User.Role.choices,required=False)
 
 @transaction.atomic
-def get_or_create_google_user(claims,role):
+def get_or_create_google_user(claims,role=None):
     subject=claims['sub']
     email=claims['email'].strip().lower()
     user=User.objects.filter(google_sub=subject).first()
+    email_matches=list(User.objects.filter(email__iexact=email).order_by('pk')[:2])
+    email_user=email_matches[0] if email_matches else None
+    if len(email_matches)>1:
+        raise GoogleAccountConflict
+    if user and email_user and user.pk!=email_user.pk:
+        raise GoogleAccountConflict
     created=False
     if user is None:
-        user=User.objects.filter(email__iexact=email).first()
-        if user:
-            return None,False
-        base=re.sub(r'[^a-zA-Z0-9@.+_-]','',email.split('@',1)[0])[:130] or 'googleuser'
-        username=base
-        suffix=1
-        while User.objects.filter(username__iexact=username).exists():
-            username=f'{base[:140-len(str(suffix))]}{suffix}'
-            suffix+=1
-        display_name=(claims.get('name') or email.split('@',1)[0])[:120]
-        user=User.objects.create_user(username=username,email=email,display_name=display_name,role=role,google_sub=subject)
-        created=True
-    elif user.role != role:
-        raise GoogleRoleConflict
+        if email_user:
+            if email_user.google_sub and email_user.google_sub!=subject:
+                raise GoogleAccountConflict
+            user=email_user
+            user.google_sub=subject
+            user.save(update_fields=['google_sub'])
+        else:
+            if role is None:
+                raise GoogleRoleRequired
+            base=re.sub(r'[^a-zA-Z0-9@.+_-]','',email.split('@',1)[0])[:130] or 'googleuser'
+            username=base
+            suffix=1
+            while User.objects.filter(username__iexact=username).exists():
+                username=f'{base[:140-len(str(suffix))]}{suffix}'
+                suffix+=1
+            display_name=(claims.get('name') or email.split('@',1)[0])[:120]
+            user=User.objects.create_user(username=username,email=email,display_name=display_name,role=role,google_sub=subject)
+            created=True
 
     if user.role==User.Role.MUSICIAN:
         from marketplace.models import Instrument, MusicianProfile
@@ -106,20 +119,19 @@ class GoogleAuthView(APIView):
             return Response({'detail':'Google must provide a verified email address.'},status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            user,created=get_or_create_google_user(claims,serializer.validated_data['role'])
+            user,created=get_or_create_google_user(claims,serializer.validated_data.get('role'))
         except GoogleMusicianSetupUnavailable:
             return Response({'detail':'Musician registration is temporarily unavailable. Please try again later.'},status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        except GoogleRoleConflict:
-            return Response({'detail':'This Google account already belongs to an Instro account with a different role.'},status=status.HTTP_409_CONFLICT)
+        except GoogleRoleRequired:
+            return Response({'detail':'Choose an account role to create a new Instro account.'},status=status.HTTP_400_BAD_REQUEST)
+        except GoogleAccountConflict:
+            return Response({'detail':'This Google identity conflicts with an existing Instro account. Sign in to that account and connect Google from account settings.'},status=status.HTTP_409_CONFLICT)
         except IntegrityError:
             logger.exception('Google sign-in could not complete account setup.')
             return Response({'detail':'Google sign-in could not complete account setup. Please try again.'},status=status.HTTP_503_SERVICE_UNAVAILABLE)
         except Exception:
             logger.exception('Unexpected error while completing Google sign-in.')
             return Response({'detail':'Google sign-in could not be completed right now.'},status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        if user is None:
-            return Response({'detail':'An Instro account already uses this email. Sign in with that account, then connect Google in account settings.'},status=status.HTTP_409_CONFLICT)
-
         if not user.is_active or user.is_suspended:
             return Response({'detail':'This account is unavailable.'},status=status.HTTP_403_FORBIDDEN)
         refresh=RefreshToken.for_user(user)
