@@ -48,7 +48,7 @@ export function AuthPage({mode}:{mode:'login'|'register'}){
     if(register&&!d.username){setError('Choose a username for your account.');setBusy(false);return}
     try{
       if(register)await api.post('/auth/register/',{username,email:d.email,password:d.password,display_name:d.display_name,role});
-      const pair=(await api.post('/auth/token/',{username,password:d.password})).data;
+      const pair=(await api.post('/auth/token/',{email:d.email,password:d.password})).data;
       localStorage.setItem('instro_access',pair.access);
       localStorage.setItem('instro_refresh',pair.refresh);
       const me=(await api.get('/auth/me/')).data as User;

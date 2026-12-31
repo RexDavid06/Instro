@@ -11,10 +11,19 @@ class RegisterSerializer(serializers.ModelSerializer):
         password=data.pop('password'); user=User(**data); user.set_password(password); user.save(); return user
 
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
-class EmailOrUsernameTokenSerializer(TokenObtainPairSerializer):
+class EmailTokenSerializer(TokenObtainPairSerializer):
+    email=serializers.EmailField(write_only=True)
+
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.fields.pop(self.username_field,None)
+
     def validate(self,attrs):
-        identifier=attrs.get(self.username_field,'')
-        if '@' in identifier:
-            found=User.objects.filter(email__iexact=identifier).values_list('username',flat=True).first()
-            if found: attrs[self.username_field]=found
+        email=attrs.pop('email')
+        found=User.objects.filter(email__iexact=email).values_list('username',flat=True).first()
+        if found:
+            attrs[self.username_field]=found
+        else:
+            # Preserve the normal invalid-credentials response for unknown email addresses.
+            attrs[self.username_field]=email
         return super().validate(attrs)

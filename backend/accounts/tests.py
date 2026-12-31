@@ -64,3 +64,33 @@ class GoogleAuthTests(TestCase):
         self.assertEqual(response.status_code,400)
         self.assertEqual(User.objects.count(),0)
 
+
+class EmailPasswordLoginTests(TestCase):
+    def setUp(self):
+        self.client=APIClient()
+        self.user=User.objects.create_user(
+            username='instro-owner',email='owner@example.com',password='UniquePassword#92',
+            role=User.Role.CLIENT,is_staff=True,is_superuser=True,
+        )
+
+    def test_login_requires_email_and_password_and_issues_jwts(self):
+        response=self.client.post(
+            '/api/v1/auth/token/',
+            {'email':'OWNER@example.com','password':'UniquePassword#92'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code,200)
+        self.assertIn('access',response.data)
+        self.assertIn('refresh',response.data)
+
+    def test_login_rejects_username_field_without_email(self):
+        response=self.client.post(
+            '/api/v1/auth/token/',
+            {'username':'instro-owner','password':'UniquePassword#92'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code,400)
+        self.assertIn('email',response.data)
+

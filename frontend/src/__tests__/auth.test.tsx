@@ -35,6 +35,15 @@ describe('authentication flows',()=>{
     await waitFor(()=>expect(screen.getByText('Use at least 8 characters.')).toBeInTheDocument());
     expect(post).not.toHaveBeenCalled();
   });
+  it('sends email and password for password login',async()=>{
+    const post=vi.spyOn(api,'post').mockImplementation(async(url)=>({data:url==='/auth/token/'?{access:'access-token',refresh:'refresh-token'}:{}} as never));
+    vi.spyOn(api,'get').mockResolvedValue({data:user} as never);
+    renderAuth('login');
+    fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'owner@example.com'}});
+    fireEvent.change(screen.getByLabelText('Password'),{target:{value:'UniquePassword#92'}});
+    fireEvent.click(screen.getByRole('button',{name:/Log in/}));
+    await waitFor(()=>expect(post).toHaveBeenCalledWith('/auth/token/',{email:'owner@example.com',password:'UniquePassword#92'}));
+  });
 });
 
 describe('protected routes',()=>{

@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from rest_framework_simplejwt.tokens import RefreshToken
 from .models import User
-from .serializers import RegisterSerializer, UserSerializer, EmailOrUsernameTokenSerializer
+from .serializers import RegisterSerializer, UserSerializer, EmailTokenSerializer
 from drf_spectacular.utils import extend_schema
 class AuthThrottle(AnonRateThrottle): rate='10/minute'
 
@@ -18,7 +18,7 @@ def verify_google_credential(credential,client_id):
     return id_token.verify_oauth2_token(credential,GoogleRequest(),audience=client_id)
 
 class TokenLoginView(TokenObtainPairView):
-    serializer_class=EmailOrUsernameTokenSerializer; permission_classes=[permissions.AllowAny]; throttle_classes=[AuthThrottle]
+    serializer_class=EmailTokenSerializer; permission_classes=[permissions.AllowAny]; throttle_classes=[AuthThrottle]
 class TokenRefreshThrottledView(TokenRefreshView):
     permission_classes=[permissions.AllowAny]; throttle_classes=[AuthThrottle]
 class RegisterView(generics.CreateAPIView):

@@ -71,7 +71,7 @@ The frontend uploads directly using short-lived Supabase signed upload URLs; the
 
 ## API outline
 
-- `POST /api/v1/auth/register/`, `POST /api/v1/auth/google/`, authenticated `POST /api/v1/auth/google/link/`, `POST /auth/token/`, `POST /auth/token/refresh/`, `GET/PATCH /auth/me/`
+- `POST /api/v1/auth/register/`, `POST /api/v1/auth/google/`, authenticated `POST /api/v1/auth/google/link/`, `POST /api/v1/auth/token/` (email and password), `POST /api/v1/auth/token/refresh/`, `GET/PATCH /auth/me/`
 - `GET /instruments/`
 - `GET /musicians/` with `search`, `primary_instrument__slug`, `city`, `country`, `min_years`, `max_years`, `ordering`, and `page`
 - `GET /musicians/{id}/`
