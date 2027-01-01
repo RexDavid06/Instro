@@ -1,7 +1,21 @@
 from rest_framework import serializers
-from .models import Instrument, MusicianProfile, Booking, MAX_DEMO_UPLOAD_BYTES
+from .models import Instrument, MusicianProfile, Booking, Feedback, MAX_DEMO_UPLOAD_BYTES
 class InstrumentSerializer(serializers.ModelSerializer):
     class Meta: model=Instrument; fields=['id','name','slug']
+
+class FeedbackSerializer(serializers.ModelSerializer):
+    class Meta:
+        model=Feedback
+        fields=['id','user','role_snapshot','category','subject','description','page_url','device_info','status','admin_notes','created_at','updated_at']
+        read_only_fields=['id','user','role_snapshot','status','admin_notes','created_at','updated_at']
+    def validate_subject(self,value):
+        value=value.strip()
+        if not value: raise serializers.ValidationError('Enter a subject.')
+        return value
+    def validate_description(self,value):
+        value=value.strip()
+        if not value: raise serializers.ValidationError('Enter a description.')
+        return value
 class MusicianSerializer(serializers.ModelSerializer):
     display_name=serializers.CharField(source='user.display_name',read_only=True)
     instruments=InstrumentSerializer(many=True,read_only=True)

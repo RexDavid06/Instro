@@ -9,9 +9,9 @@ from rest_framework.views import APIView
 from rest_framework.exceptions import ValidationError, PermissionDenied
 from rest_framework.throttling import UserRateThrottle
 from drf_spectacular.utils import extend_schema
-from .models import Instrument, MusicianProfile, MusicianDemoVideo, Booking, MAX_DEMO_UPLOAD_BYTES
+from .models import Instrument, MusicianProfile, MusicianDemoVideo, Booking, Feedback, MAX_DEMO_UPLOAD_BYTES
 from .location import haversine_km
-from .serializers import InstrumentSerializer, MusicianSerializer, MusicianWriteSerializer, NearbyMusicianSearchSerializer, BookingSerializer, DashboardSerializer, UploadAuthorizeSerializer, UploadAuthorizationResultSerializer, DemoConfirmSerializer, DemoConfirmResultSerializer
+from .serializers import InstrumentSerializer, MusicianSerializer, MusicianWriteSerializer, NearbyMusicianSearchSerializer, BookingSerializer, FeedbackSerializer, DashboardSerializer, UploadAuthorizeSerializer, UploadAuthorizationResultSerializer, DemoConfirmSerializer, DemoConfirmResultSerializer
 from .storage import sign_upload, signed_read_url, StorageAuthorizationError, BASE, KEY
 logger=logging.getLogger(__name__)
 class IsMusician(permissions.BasePermission):
@@ -35,6 +35,26 @@ class UploadThrottle(UserRateThrottle):
         if self.key is None: return
         self.history.insert(0,self.now)
         self.cache.set(self.key,self.history,self.duration)
+
+class FeedbackThrottle(UserRateThrottle):
+    rate='5/hour'
+
+class FeedbackView(APIView):
+    permission_classes=[permissions.IsAuthenticated]
+    throttle_classes=[FeedbackThrottle]
+
+    def get(self,r):
+        if r.user.is_suspended or r.user.role not in ('client','musician'): raise PermissionDenied()
+        items=Feedback.objects.filter(user=r.user)
+        return Response(FeedbackSerializer(items,many=True).data)
+
+    def post(self,r):
+        if r.user.is_suspended or r.user.role not in ('client','musician'): raise PermissionDenied()
+        serializer=FeedbackSerializer(data=r.data)
+        serializer.is_valid(raise_exception=True)
+        item=serializer.save(user=r.user,role_snapshot=r.user.role)
+        return Response(FeedbackSerializer(item).data,status=201)
+
 class InstrumentViewSet(viewsets.ReadOnlyModelViewSet): queryset=Instrument.objects.filter(is_active=True); serializer_class=InstrumentSerializer; permission_classes=[permissions.AllowAny]
 class MusicianViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class=MusicianSerializer; permission_classes=[IsClient]; search_fields=['user__display_name','primary_instrument__name','instruments__name','city','country']; ordering_fields=['created_at','years_experience']; ordering='-created_at'; filterset_fields=['primary_instrument__slug','country','city']

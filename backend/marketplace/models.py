@@ -74,3 +74,35 @@ class Booking(models.Model):
     def clean(self):
         if self.start_time and self.end_time and self.end_time<=self.start_time: raise ValidationError({'end_time':'End time must be after start time.'})
         if self.event_date and self.event_date<timezone.localdate(): raise ValidationError({'event_date':'Event date must be today or later.'})
+
+class Feedback(models.Model):
+    class Category(models.TextChoices):
+        BUG='bug_report','Bug Report'
+        FEATURE='feature_suggestion','Feature Suggestion'
+        GENERAL='general_feedback','General Feedback'
+        SAFETY='user_safety_report','User or Safety Report'
+    class Status(models.TextChoices):
+        NEW='new','New'
+        REVIEWING='reviewing','Reviewing'
+        PLANNED='planned','Planned'
+        RESOLVED='resolved','Resolved'
+        REJECTED='rejected','Rejected'
+
+    user=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.CASCADE,related_name='feedback_submissions')
+    role_snapshot=models.CharField(max_length=12,choices=[('client','Client'),('musician','Musician')])
+    category=models.CharField(max_length=24,choices=Category.choices)
+    subject=models.CharField(max_length=160)
+    description=models.TextField(max_length=5000)
+    page_url=models.CharField(max_length=500,blank=True)
+    device_info=models.CharField(max_length=500,blank=True)
+    status=models.CharField(max_length=12,choices=Status.choices,default=Status.NEW)
+    admin_notes=models.TextField(blank=True)
+    created_at=models.DateTimeField(auto_now_add=True)
+    updated_at=models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering=['-created_at']
+        indexes=[models.Index(fields=['user','-created_at']),models.Index(fields=['status','-created_at'])]
+        constraints=[models.CheckConstraint(condition=~models.Q(subject=''),name='feedback_subject_not_empty'),models.CheckConstraint(condition=~models.Q(description=''),name='feedback_description_not_empty')]
+
+    def __str__(self): return self.subject

@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Instrument, MusicianProfile, MusicianInstrument, MusicianDemoVideo, Booking
+from .models import Instrument, MusicianProfile, MusicianInstrument, MusicianDemoVideo, Booking, Feedback
 @admin.register(Instrument)
 class InstrumentAdmin(admin.ModelAdmin):
     list_display=('name','slug','is_active')
@@ -45,3 +45,15 @@ class BookingAdmin(admin.ModelAdmin):
     list_select_related=('client','musician','musician__user')
     readonly_fields=('created_at','updated_at')
     autocomplete_fields=('client','musician')
+
+@admin.register(Feedback)
+class FeedbackAdmin(admin.ModelAdmin):
+    list_display=('subject','user','role_snapshot','category','status','created_at')
+    list_filter=('category','role_snapshot','status','created_at')
+    search_fields=('subject','description','user__username','user__email')
+    ordering=('-created_at',)
+    date_hierarchy='created_at'
+    list_select_related=('user',)
+    readonly_fields=('user','role_snapshot','category','subject','description','page_url','device_info','created_at','updated_at')
+    fields=('user','role_snapshot','category','subject','description','page_url','device_info','status','admin_notes','created_at','updated_at')
+    list_editable=('status',)
