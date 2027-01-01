@@ -77,7 +77,8 @@ The frontend uploads directly using short-lived Supabase signed upload URLs; the
 - `GET /musicians/{id}/`
 - `GET/PUT /musicians/me/profile/`
 - `POST /media/authorize/`, `POST /media/demo/confirm/`
-- `GET/POST /bookings/`, `GET /bookings/{id}/`, `POST /bookings/{id}/respond/`, `POST /bookings/{id}/cancel/`
+- `GET/POST /bookings/`, `GET /bookings/{id}/`, `POST /bookings/{id}/respond/`, `POST /bookings/{id}/complete/`, `POST /bookings/{id}/cancel/`
+- `GET/POST /feedback/` (authenticated, private to the submitting user; admin review is in Django Admin)
 - `GET /dashboard/`
 - OpenAPI JSON at `/api/schema/`, Swagger UI at `/api/docs/`
 
@@ -85,13 +86,35 @@ The frontend uploads directly using short-lived Supabase signed upload URLs; the
 
 Build the frontend with `npm run build` and deploy `frontend/dist` to Vercel or another static host. Set `VITE_API_URL` to the deployed API base and `VITE_SUPABASE_URL` to the Supabase project URL.
 
-For Render, set the service Root Directory to `backend`. The committed `Procfile` runs migrations, bootstraps the initial admin when needed, collects Django static files, and then starts Gunicorn. If the Render dashboard has a Start Command override, use:
+For Render, set the service Root Directory to `backend`. The committed `Procfile` runs migrations, bootstraps the initial admin when needed, collects Django static files, and then starts Gunicorn. A Render dashboard Start Command override replaces the Procfile, so set the override to the full command below. Omitting `collectstatic` leaves the manifest-backed admin static storage empty and can make `/admin/login/` return HTTP 500:
 
 ```bash
-python manage.py migrate --noinput && python manage.py bootstrap_admin && python manage.py collectstatic --noinput && gunicorn instro.wsgi:application
+python manage.py migrate --noinput && python manage.py seed_instruments && python manage.py bootstrap_admin && python manage.py collectstatic --noinput && gunicorn instro.wsgi:application
 ```
 
 Set `DJANGO_DEBUG=false`, a unique production `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS=instro-backend-1sf2.onrender.com`, the production Supabase `DATABASE_URL`, and `DB_SSL_REQUIRE=true`. Keep the existing application settings for CORS, Google sign-in, and Supabase Storage as needed. WhiteNoise serves the collected Django admin assets through the same Render service. Configure TLS and use the host's recommended PostgreSQL network settings.
+
+### Required environment variables
+
+Backend (Render Web Service, root directory `backend`; see `backend/.env.example`):
+
+- `DJANGO_SECRET_KEY` — unique strong secret.
+- `DJANGO_DEBUG=false`
+- `DJANGO_ALLOWED_HOSTS` — comma-separated Render backend host(s).
+- `CORS_ALLOWED_ORIGINS` — comma-separated exact frontend origin(s).
+- `DATABASE_URL` — direct Supabase PostgreSQL URI (port 5432, URL-encoded password).
+- `DB_SSL_REQUIRE=true`
+- `SUPABASE_URL` — Supabase project URL.
+- `SUPABASE_SERVICE_ROLE_KEY` — backend only; never expose to the browser.
+- `GOOGLE_CLIENT_ID` — same Web OAuth client ID as the frontend.
+- `FFPROBE_PATH` — optional if `ffprobe` is on `PATH` (Render's native runtime includes it).
+- `DJANGO_SUPERUSER_USERNAME`, `DJANGO_SUPERUSER_EMAIL`, `DJANGO_SUPERUSER_PASSWORD` — needed only to create the first Django admin on startup; see below.
+
+Frontend (Vercel or static host build; see `frontend/.env.example`):
+
+- `VITE_API_URL` — production API base, e.g. `https://instro-backend-1sf2.onrender.com/api/v1` (defaults to that URL automatically in production builds).
+- `VITE_SUPABASE_URL` — public Supabase project URL for avatar URLs.
+- `VITE_GOOGLE_CLIENT_ID` — Google Web OAuth client ID.
 
 ### Create a production admin account
 

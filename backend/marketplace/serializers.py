@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from decimal import Decimal
 from .models import Instrument, MusicianProfile, Booking, Feedback, MAX_DEMO_UPLOAD_BYTES
 class InstrumentSerializer(serializers.ModelSerializer):
     class Meta: model=Instrument; fields=['id','name','slug']
@@ -16,6 +17,11 @@ class FeedbackSerializer(serializers.ModelSerializer):
         value=value.strip()
         if not value: raise serializers.ValidationError('Enter a description.')
         return value
+    def to_representation(self,instance):
+        data=super().to_representation(instance)
+        request=self.context.get('request')
+        if not (request and getattr(request.user,'is_staff',False)): data.pop('admin_notes',None)
+        return data
 class MusicianSerializer(serializers.ModelSerializer):
     display_name=serializers.CharField(source='user.display_name',read_only=True)
     instruments=InstrumentSerializer(many=True,read_only=True)
@@ -78,7 +84,12 @@ class NearbyMusicianSearchSerializer(serializers.Serializer):
 class BookingSerializer(serializers.ModelSerializer):
     musician_name=serializers.CharField(source='musician.user.display_name',read_only=True)
     musician_id=serializers.IntegerField(write_only=True)
-    class Meta: model=Booking; fields=['id','musician_id','musician_name','client_name','event_name','event_type','event_date','start_time','end_time','location','notes','status','created_at','updated_at']; read_only_fields=['status','created_at','updated_at']
+    offered_fee=serializers.DecimalField(max_digits=12,decimal_places=2,min_value=Decimal('0.01'),required=True,allow_null=False)
+    currency=serializers.ChoiceField(choices=Booking.Currency.choices,required=False,default=Booking.Currency.NGN)
+    class Meta: model=Booking; fields=['id','musician_id','musician_name','client_name','event_name','event_type','event_date','start_time','end_time','location','notes','offered_fee','currency','status','created_at','updated_at']; read_only_fields=['status','created_at','updated_at']
+    def validate_offered_fee(self,value):
+        if not value.is_finite() or value<=Decimal('0.00'): raise serializers.ValidationError('Enter a valid offered fee greater than zero.')
+        return value
     def validate(self,data):
         request=self.context['request']; musician=data.pop('musician_id',None)
         if request.user.role!='client': raise serializers.ValidationError('Only clients can create bookings.')

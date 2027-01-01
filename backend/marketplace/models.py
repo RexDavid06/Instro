@@ -1,5 +1,7 @@
+from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Q
 from django.utils import timezone
@@ -55,6 +57,8 @@ class MusicianDemoVideo(models.Model):
 class Booking(models.Model):
     class Status(models.TextChoices):
         PENDING='pending','Pending'; ACCEPTED='accepted','Accepted'; DECLINED='declined','Declined'; CANCELLED='cancelled','Cancelled'; COMPLETED='completed','Completed'
+    class Currency(models.TextChoices):
+        NGN='NGN','Nigerian Naira (₦)'; GHS='GHS','Ghanaian Cedi (₵)'; KES='KES','Kenyan Shilling (KSh)'; ZAR='ZAR','South African Rand (R)'; USD='USD','US Dollar ($)'; GBP='GBP','British Pound (£)'; EUR='EUR','Euro (€)'
     class EventType(models.TextChoices):
         CHURCH='church_service','Church service'; WEDDING='wedding','Wedding'; BIRTHDAY='birthday','Birthday'; CONCERT='concert','Concert'; CORPORATE='corporate_event','Corporate event'; RECORDING='recording_session','Recording session'; REHEARSAL='rehearsal','Rehearsal'; PRIVATE='private_event','Private event'; OTHER='other','Other'
     client=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name='client_bookings')
@@ -67,13 +71,19 @@ class Booking(models.Model):
     end_time=models.TimeField()
     location=models.CharField(max_length=240)
     notes=models.TextField(max_length=2000,blank=True)
+    offered_fee=models.DecimalField(max_digits=12,decimal_places=2,null=True,blank=True,validators=[MinValueValidator(Decimal('0.01'))])
+    currency=models.CharField(max_length=3,choices=Currency.choices,default=Currency.NGN)
     status=models.CharField(max_length=12,choices=Status.choices,default=Status.PENDING)
     created_at=models.DateTimeField(auto_now_add=True)
     updated_at=models.DateTimeField(auto_now=True)
-    class Meta: ordering=['-created_at']; indexes=[models.Index(fields=['client','-created_at']),models.Index(fields=['musician','status'])]
+    class Meta:
+        ordering=['-created_at']
+        indexes=[models.Index(fields=['client','-created_at']),models.Index(fields=['musician','status'])]
+        constraints=[models.CheckConstraint(condition=Q(offered_fee__isnull=True)|Q(offered_fee__gte=Decimal('0.01')),name='booking_offered_fee_positive')]
     def clean(self):
         if self.start_time and self.end_time and self.end_time<=self.start_time: raise ValidationError({'end_time':'End time must be after start time.'})
         if self.event_date and self.event_date<timezone.localdate(): raise ValidationError({'event_date':'Event date must be today or later.'})
+        if self.offered_fee is not None and self.offered_fee<Decimal('0.01'): raise ValidationError({'offered_fee':'Offered fee must be greater than zero.'})
 
 class Feedback(models.Model):
     class Category(models.TextChoices):

@@ -10,3 +10,31 @@ button:disabled{opacity:.58;cursor:not-allowed;transform:none!important}
 
 .feedback-nav{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:transparent;padding:9px 11px;color:var(--ink);font-size:11px;font-weight:700;border-radius:3px}.feedback-nav:hover{background:#fff}.feedback-backdrop{position:fixed;inset:0;z-index:20;background:rgba(18,20,17,.58);display:grid;place-items:center;padding:18px}.feedback-modal{position:relative;width:min(520px,100%);max-height:min(92vh,800px);overflow:auto;background:var(--paper);padding:34px 38px;box-shadow:0 18px 70px rgba(0,0,0,.2)}.feedback-close{position:absolute;right:15px;top:15px;width:34px;height:34px;border:0;background:transparent;color:#62645d;display:grid;place-items:center}.feedback-modal>.eyebrow{display:flex;align-items:center;gap:7px;color:#768b43}.feedback-modal h2{font:700 27px/1.2 'Manrope',sans-serif;letter-spacing:-.8px;margin:13px 0 7px}.feedback-intro,.feedback-success p{font-size:11px;line-height:1.65;color:#74766f;margin:0 0 21px}.feedback-form{display:grid;gap:14px}.feedback-form label{display:grid;gap:7px;font-size:10px;font-weight:700;color:#55574f}.feedback-form input,.feedback-form select,.feedback-form textarea{width:100%;border:1px solid #d9dad2;background:#fff;padding:11px 12px;outline:none;color:#24261f;font-size:11px;border-radius:2px}.feedback-form input:focus,.feedback-form select:focus,.feedback-form textarea:focus{border-color:#7d9544}.feedback-form textarea{resize:vertical;min-height:105px;line-height:1.55}.feedback-error{background:#fbe9e6;color:#923c2f;border:1px solid #f0cdc6;padding:10px;font-size:10px;line-height:1.5}.feedback-actions{display:flex;justify-content:flex-end;gap:9px;padding-top:3px}.feedback-actions .button{min-height:40px;font-size:10px}.feedback-actions .button-lime{display:inline-flex;align-items:center;gap:8px}.feedback-success{padding:15px 0 5px}.feedback-success-icon{width:46px;height:46px;display:grid;place-items:center;background:var(--lime);margin-bottom:20px}.feedback-success>.eyebrow{color:#768b43}.feedback-success h2{margin-top:12px}.feedback-success .button{margin-top:4px;min-height:40px}
 @media(max-width:650px){.feedback-nav{justify-content:center;padding:0;border:0;background:transparent;font-size:13px}.feedback-modal{padding:30px 21px}.feedback-modal h2{font-size:24px}.feedback-actions{display:grid;grid-template-columns:1fr 1fr}.feedback-actions .button{width:100%}}
+
+.offered-fee-group{display:grid;gap:7px}.offered-fee-label{font-size:10px;font-weight:600;color:#55574f}.offered-fee-inputs{display:grid;grid-template-columns:1fr 210px;gap:9px}.offered-fee-inputs input,.offered-fee-inputs select{width:100%;border:1px solid #d9dad2;background:#fff;padding:11px 12px;outline:none;color:#24261f;font-size:11px;border-radius:2px}.offered-fee-inputs input:focus,.offered-fee-inputs select:focus{border-color:#7d9544}.field-hint{font-size:9px;line-height:1.5;color:#74766f}
+.booking-list{display:grid;gap:12px}
+.booking-card{background:#fff;border:1px solid var(--line);overflow:hidden}
+.booking-card-incoming{border-color:#c5d39a;border-left:3px solid var(--lime);box-shadow:0 8px 24px rgba(18,20,17,.05)}
+.booking-card-top{display:grid;gap:12px;padding:14px 18px 16px;background:#f0f2e9;border-bottom:1px solid var(--line)}
+.booking-card-incoming .booking-card-top{background:linear-gradient(115deg,#e9efd9 0%,#f3f6ea 100%)}
+.booking-card-meta{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.booking-card-meta .eyebrow{color:#647642;letter-spacing:1.6px}
+.fee-highlight{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 15px;background:#e8eadf;border:1px solid var(--line);border-left:3px solid #9fbd5c}
+.booking-card-incoming .fee-highlight{background:#f6f9ee;border-color:#cad6a8}
+.fee-highlight-detail{margin-bottom:22px;padding:18px 20px;background:linear-gradient(115deg,#e9efd9 0%,#f3f6ea 100%);border-color:#cfd8b8;border-left:4px solid var(--lime)}
+.fee-highlight-head{display:grid;gap:4px}
+.fee-highlight-label{font-size:9px;font-weight:800;letter-spacing:1.6px;color:#5d6e40}
+.fee-highlight-head small{font-size:9px;color:#74766f}
+.fee-highlight-amount{font:800 clamp(28px,3.2vw,36px)/1.08 'Manrope',sans-serif;letter-spacing:-1.2px;color:var(--ink);overflow-wrap:anywhere}
+.booking-card-incoming .fee-highlight-amount{font-size:clamp(32px,3.8vw,42px)}
+.booking-card-body{display:flex;align-items:flex-start;gap:14px;padding:15px 18px}
+.booking-card-body .booking-date{width:42px;height:46px}
+.booking-card-body .booking-date b{font-size:15px}
+.booking-card-info{display:grid;gap:5px;flex:1;min-width:0}
+.booking-card-title{font:700 15px/1.3 'Manrope',sans-serif;color:var(--ink)}
+.booking-card-title:hover{text-decoration:underline}
+.booking-card-info>span{font-size:10px;color:#74766f;text-transform:capitalize}
+.booking-card-info>small{display:flex;align-items:center;gap:5px;font-size:10px;color:#8a8c83;line-height:1.4}
+.booking-card-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 18px 16px}
+.booking-card-actions .button{min-height:38px;padding:0 14px;font-size:10px}
+@media(max-width:650px){.offered-fee-inputs{grid-template-columns:1fr}.booking-card-top{padding:13px 14px 14px}.fee-highlight{padding:11px 12px}.fee-highlight-amount{font-size:clamp(26px,7vw,32px)}.booking-card-incoming .fee-highlight-amount{font-size:clamp(30px,8vw,38px)}.booking-card-body{padding:13px 14px;gap:11px}.booking-card-actions{padding:0 14px 14px}.booking-card-actions .button{flex:1;min-width:125px}.fee-highlight-detail{padding:15px}}

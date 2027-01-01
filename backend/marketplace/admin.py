@@ -37,7 +37,7 @@ class MusicianDemoVideoAdmin(admin.ModelAdmin):
 
 @admin.register(Booking)
 class BookingAdmin(admin.ModelAdmin):
-    list_display=('event_name','client_name','client','musician','event_date','event_type','status','created_at')
+    list_display=('event_name','client_name','client','musician','event_date','event_type','offered_fee','currency','status','created_at')
     list_filter=('status','event_type','event_date')
     search_fields=('event_name','client_name','location','client__username','client__email','musician__user__username','musician__user__email','musician__user__display_name')
     ordering=('-created_at',)

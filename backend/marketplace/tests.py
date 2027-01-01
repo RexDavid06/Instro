@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 from django.utils import timezone
 from django.core.cache import cache
 from django.db import transaction
@@ -19,7 +20,7 @@ class InstroApiTests(APITestCase):
         self.client_user=User.objects.create_user(username='client@example.com',email='client@example.com',password='StrongPassword#8',role='client',display_name='Event Host'); self.other=User.objects.create_user(username='other@example.com',email='other@example.com',password='StrongPassword#8',role='client',display_name='Other Host')
     def auth(self,user):
         response=self.client.post('/api/v1/auth/token/',{'email':user.email,'password':'StrongPassword#8'},format='json'); self.assertEqual(response.status_code,200); self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.data['access']}")
-    def payload(self): return {'musician_id':self.profile.id,'client_name':'Event Host','event_name':'Evening session','event_type':'concert','event_date':(timezone.localdate()+timedelta(days=5)).isoformat(),'start_time':'18:00','end_time':'21:00','location':'Accra Arts Centre','notes':'Bring a keyboard amp.'}
+    def payload(self): return {'musician_id':self.profile.id,'client_name':'Event Host','event_name':'Evening session','event_type':'concert','event_date':(timezone.localdate()+timedelta(days=5)).isoformat(),'start_time':'18:00','end_time':'21:00','location':'Accra Arts Centre','notes':'Bring a keyboard amp.','offered_fee':'150000.00','currency':'NGN'}
     def add_musician_profile(self,username,latitude=None,longitude=None,role='musician'):
         user=User.objects.create_user(username=username,email=f'{username}@example.com',password='StrongPassword#8',role=role,display_name=username.title())
         profile=MusicianProfile.objects.create(user=user,primary_instrument=self.piano,years_experience=5,bio='A complete profile for location-aware marketplace tests.',city='Accra',country='Ghana',latitude=latitude,longitude=longitude)
@@ -124,6 +125,13 @@ class InstroApiTests(APITestCase):
     def test_cancel_allowed_only_for_pending_or_accepted(self):
         self.auth(self.client_user); created=self.client.post('/api/v1/bookings/',self.payload(),format='json'); result=self.client.post(f"/api/v1/bookings/{created.data['id']}/cancel/"); self.assertEqual(result.data['status'],'cancelled')
         newer=self.client.post('/api/v1/bookings/',self.payload(),format='json'); self.auth(self.musician); self.client.post(f"/api/v1/bookings/{newer.data['id']}/respond/",{'decision':'declined'},format='json'); self.auth(self.client_user); self.assertEqual(self.client.post(f"/api/v1/bookings/{newer.data['id']}/cancel/").status_code,400)
+    def test_accepted_booking_can_be_completed_on_or_after_event_date(self):
+        self.auth(self.client_user); created=self.client.post('/api/v1/bookings/',self.payload(),format='json'); bid=created.data['id']
+        self.auth(self.musician); accepted=self.client.post(f"/api/v1/bookings/{bid}/respond/",{'decision':'accepted'},format='json'); self.assertEqual(accepted.status_code,200)
+        self.assertEqual(self.client.post(f"/api/v1/bookings/{bid}/complete/").status_code,400)
+        booking=Booking.objects.get(pk=bid); booking.event_date=timezone.localdate(); booking.save(update_fields=['event_date'])
+        completed=self.client.post(f"/api/v1/bookings/{bid}/complete/"); self.assertEqual(completed.status_code,200); self.assertEqual(completed.data['status'],'completed'); self.assertEqual(Decimal(completed.data['offered_fee']),Decimal('150000.00'))
+        self.auth(self.other); self.assertEqual(self.client.post(f"/api/v1/bookings/{bid}/complete/").status_code,404)
     def test_profile_setup_saves_multiple_instruments_and_primary(self):
         user=User.objects.create_user(username='newmusician',email='newmusician@example.com',password='StrongPassword#8',role='musician'); self.auth(user)
         response=self.client.put('/api/v1/musicians/me/profile/',{'display_name':'New Keys','instrument_ids':[self.piano.id,self.drums.id],'primary_instrument_id':self.drums.id,'years_experience':4,'bio':'I play keys and percussion for churches, studios, and events.','city':'Kumasi','country':'Ghana'},format='json')
@@ -202,3 +210,108 @@ class InstroApiTests(APITestCase):
         self.auth(self.client_user); self.assertEqual(self.client.get('/api/v1/musicians/me/profile/').status_code,403)
         p=self.payload(); p['end_time']='18:00'; self.assertEqual(self.client.post('/api/v1/bookings/',p,format='json').status_code,400)
         self.auth(self.musician); self.assertEqual(self.client.post('/api/v1/bookings/',self.payload(),format='json').status_code,403)
+
+class BookingOfferedFeeTests(InstroApiTests):
+    def create_booking(self,payload=None):
+        self.auth(self.client_user)
+        response=self.client.post('/api/v1/bookings/',payload or self.payload(),format='json')
+        return response
+    def test_client_submits_valid_offered_fee_with_default_and_explicit_currency(self):
+        payload=self.payload(); payload['offered_fee']='150000.50'; payload.pop('currency',None)
+        created=self.create_booking(payload)
+        self.assertEqual(created.status_code,201)
+        self.assertEqual(Decimal(created.data['offered_fee']),Decimal('150000.50'))
+        self.assertEqual(created.data['currency'],'NGN')
+        booking=Booking.objects.get(pk=created.data['id'])
+        self.assertEqual(booking.offered_fee,Decimal('150000.50'))
+        self.assertEqual(booking.currency,'NGN')
+        payload=self.payload(); payload['offered_fee']='2500.75'; payload['currency']='GHS'
+        usd=self.create_booking(payload)
+        self.assertEqual(usd.status_code,201)
+        self.assertEqual(usd.data['currency'],'GHS')
+        self.assertEqual(Decimal(usd.data['offered_fee']),Decimal('2500.75'))
+    def test_missing_or_null_offered_fee_is_rejected(self):
+        payload=self.payload(); payload.pop('offered_fee')
+        response=self.create_booking(payload)
+        self.assertEqual(response.status_code,400)
+        self.assertIn('offered_fee',response.data)
+        payload=self.payload(); payload['offered_fee']=None
+        response=self.create_booking(payload)
+        self.assertEqual(response.status_code,400)
+        self.assertIn('offered_fee',response.data)
+        self.assertEqual(Booking.objects.count(),0)
+    def test_zero_and_negative_offered_fees_are_rejected(self):
+        for value in ('0','0.00','-1','-0.01','-150000.50'):
+            payload=self.payload(); payload['offered_fee']=value
+            response=self.create_booking(payload)
+            self.assertEqual(response.status_code,400,value)
+            self.assertIn('offered_fee',response.data)
+        self.assertEqual(Booking.objects.count(),0)
+    def test_malformed_and_out_of_range_offered_fees_are_rejected(self):
+        for value in ('abc','NaN','Infinity','-Infinity','1,000','12.345','12345678901.00',True,[]):
+            payload=self.payload(); payload['offered_fee']=value
+            response=self.create_booking(payload)
+            self.assertEqual(response.status_code,400,repr(value))
+            self.assertIn('offered_fee',response.data)
+        self.assertEqual(Booking.objects.count(),0)
+    def test_currency_is_validated(self):
+        for value in ('XYZ','NG','ngn','NGN ','',None,123):
+            payload=self.payload(); payload['currency']=value
+            response=self.create_booking(payload)
+            self.assertEqual(response.status_code,400,repr(value))
+            self.assertIn('currency',response.data)
+        self.assertEqual(Booking.objects.count(),0)
+    def test_musician_sees_offered_fee_on_incoming_requests_and_dashboard(self):
+        payload=self.payload(); payload['offered_fee']='150000'; payload['currency']='NGN'
+        created=self.create_booking(payload)
+        self.assertEqual(created.status_code,201)
+        self.auth(self.musician)
+        detail=self.client.get(f"/api/v1/bookings/{created.data['id']}/")
+        self.assertEqual(detail.status_code,200)
+        self.assertEqual(Decimal(detail.data['offered_fee']),Decimal('150000.00'))
+        self.assertEqual(detail.data['currency'],'NGN')
+        listing=self.client.get('/api/v1/bookings/')
+        self.assertEqual(listing.status_code,200)
+        row=next(item for item in listing.data['results'] if item['id']==created.data['id'])
+        self.assertEqual(Decimal(row['offered_fee']),Decimal('150000.00'))
+        self.assertEqual(row['currency'],'NGN')
+        dashboard=self.client.get('/api/v1/dashboard/')
+        self.assertEqual(dashboard.status_code,200)
+        self.assertEqual(Decimal(dashboard.data['recent'][0]['offered_fee']),Decimal('150000.00'))
+        respond=self.client.post(f"/api/v1/bookings/{created.data['id']}/respond/",{'decision':'accepted'},format='json')
+        self.assertEqual(respond.status_code,200)
+        self.assertEqual(Decimal(respond.data['offered_fee']),Decimal('150000.00'))
+    def test_client_sees_offered_fee_on_sent_requests_and_dashboard(self):
+        payload=self.payload(); payload['offered_fee']='85000.25'; payload['currency']='USD'
+        created=self.create_booking(payload)
+        self.assertEqual(created.status_code,201)
+        detail=self.client.get(f"/api/v1/bookings/{created.data['id']}/")
+        self.assertEqual(detail.status_code,200)
+        self.assertEqual(Decimal(detail.data['offered_fee']),Decimal('85000.25'))
+        self.assertEqual(detail.data['currency'],'USD')
+        listing=self.client.get('/api/v1/bookings/')
+        row=next(item for item in listing.data['results'] if item['id']==created.data['id'])
+        self.assertEqual(Decimal(row['offered_fee']),Decimal('85000.25'))
+        dashboard=self.client.get('/api/v1/dashboard/')
+        self.assertEqual(Decimal(dashboard.data['recent'][0]['offered_fee']),Decimal('85000.25'))
+    def test_offered_fee_cannot_be_changed_after_submission_or_by_musicians(self):
+        created=self.create_booking()
+        self.assertEqual(created.status_code,201)
+        self.assertEqual(self.client.patch(f"/api/v1/bookings/{created.data['id']}/",{'offered_fee':'1.00'}).status_code,403)
+        self.assertEqual(self.client.put(f"/api/v1/bookings/{created.data['id']}/",self.payload()).status_code,403)
+        self.auth(self.musician)
+        self.assertEqual(self.client.patch(f"/api/v1/bookings/{created.data['id']}/",{'offered_fee':'1.00'}).status_code,403)
+        booking=Booking.objects.get(pk=created.data['id'])
+        self.assertEqual(booking.offered_fee,Decimal('150000.00'))
+        self.assertEqual(booking.currency,'NGN')
+    def test_legacy_booking_without_offered_fee_remains_readable(self):
+        payload=self.payload()
+        created=self.create_booking(payload)
+        self.assertEqual(created.status_code,201)
+        Booking.objects.filter(pk=created.data['id']).update(offered_fee=None)
+        detail=self.client.get(f"/api/v1/bookings/{created.data['id']}/")
+        self.assertEqual(detail.status_code,200)
+        self.assertIsNone(detail.data['offered_fee'])
+        self.assertEqual(detail.data['currency'],'NGN')
+        with self.assertRaises(Exception):
+            with transaction.atomic(): Booking.objects.filter(pk=created.data['id']).update(offered_fee=Decimal('0.00'))

@@ -47,7 +47,12 @@ class FeedbackApiTests(APITestCase):
 
     def test_users_cannot_manipulate_status_or_admin_notes(self):
         self.auth(self.client_user); response=self.client.post('/api/v1/feedback/',{**self.payload(),'status':'resolved','admin_notes':'secret'},format='json')
-        self.assertEqual(response.status_code,201); self.assertEqual(response.data['status'],'new'); self.assertEqual(response.data['admin_notes'],'')
+        self.assertEqual(response.status_code,201); self.assertEqual(response.data['status'],'new'); self.assertNotIn('admin_notes',response.data)
+
+    def test_internal_admin_notes_are_not_exposed_to_submitters(self):
+        Feedback.objects.create(user=self.client_user,role_snapshot='client',category='bug_report',subject='Private note',description='Details.',admin_notes='Internal triage note')
+        self.auth(self.client_user); response=self.client.get('/api/v1/feedback/')
+        self.assertEqual(response.status_code,200); self.assertEqual(len(response.data),1); self.assertNotIn('admin_notes',response.data[0])
 
     def test_users_can_only_retrieve_their_own_submissions(self):
         own=Feedback.objects.create(user=self.client_user,role_snapshot='client',category='bug_report',subject='Mine',description='My report.')
