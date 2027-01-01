@@ -14,7 +14,7 @@ export function Discover(){
   const [instrument,setInstrument]=useState('');
   const [location,setLocation]=useState('');
   const [min,setMin]=useState('');
-  const [sort,setSort]=useState(()=>user?.role==='client'&&readDiscoveryLocation(user.id)?'distance':'-created_at');
+  const [sort,setSort]=useState(()=>user?.role==='client'&&readDiscoveryLocation(user.id)?'distance':'');
   const [radius,setRadius]=useState('');
   const [coordinates,setCoordinates]=useState<SearchCoordinates|null>(()=>user?.role==='client'?readDiscoveryLocation(user.id):null);
   const [locationMessage,setLocationMessage]=useState('');
@@ -24,7 +24,7 @@ export function Discover(){
     initialPageParam:1,
     queryFn:async({pageParam})=>{
       if(coordinates){
-        const response=await api.post(`/musicians/nearby/?page=${pageParam}`,{latitude:coordinates.latitude,longitude:coordinates.longitude,search,instrument,city:location,min_years:min?Number(min):undefined,within_km:radius,ordering:sort});
+        const response=await api.post(`/musicians/nearby/?page=${pageParam}`,{latitude:coordinates.latitude,longitude:coordinates.longitude,search,instrument,city:location,min_years:min?Number(min):undefined,within_km:radius,...(sort?{ordering:sort}:{})});
         return response.data;
       }
       const params=new URLSearchParams({page:String(pageParam)});
@@ -32,7 +32,7 @@ export function Discover(){
       if(instrument)params.set('primary_instrument__slug',instrument);
       if(location)params.set('city',location);
       if(min)params.set('min_years',min);
-      if(sort!=='distance')params.set('ordering',sort);
+      if(sort)params.set('ordering',sort);
       return (await api.get(`/musicians/?${params}`)).data;
     },
     getNextPageParam:last=>last.next?last.next.match(/[?&]page=(\d+)/)?.[1]??undefined:undefined,
@@ -45,17 +45,17 @@ export function Discover(){
       setCoordinates(next);setSort('distance');
       if(user?.id){try{sessionStorage.setItem(`${DISCOVERY_LOCATION_KEY}:${user.id}`,JSON.stringify(next))}catch{}}
       setLocationMessage('Showing musicians nearest to you.');
-    },()=>{setSort('-created_at');setLocationMessage('Location access was declined or unavailable. Search by city below.')},{enableHighAccuracy:false,maximumAge:600000,timeout:10000});
+    },()=>{setSort('');setLocationMessage('Location access was declined or unavailable. Search by city below.')},{enableHighAccuracy:false,maximumAge:600000,timeout:10000});
   };
   const clearCurrentLocation=()=>{
-    setCoordinates(null);setRadius('');setSort('-created_at');setLocationMessage('Using city search.')
+    setCoordinates(null);setRadius('');setSort('');setLocationMessage('Using city search.')
     if(user?.id){try{sessionStorage.removeItem(`${DISCOVERY_LOCATION_KEY}:${user.id}`)}catch{}}
   };
   return <section className="discover-page">
     <PageHeading eyebrow="THE INSTRO MARKETPLACE" title="Meet your next musician." description="Search skilled instrumentalists, explore their sound, and find the right fit for your event."/>
     {user?.role==='client'&&<div className="location-tools"><div className="location-tools-copy"><span className="eyebrow">MUSIC NEAR YOU</span><b>{coordinates?'Nearby musicians are prioritized first':'Find musicians around your area'}</b><small>{locationMessage||'Choose whether to share your current location. You can also search by city below.'}</small></div><button type="button" className="button button-outline" onClick={coordinates?clearCurrentLocation:useCurrentLocation}><MapPin size={15}/>{coordinates?'Clear current location':'Use my location'}</button>{coordinates&&<label className="radius-select">Distance<select aria-label="Within distance" value={radius} onChange={event=>setRadius(event.target.value)}><option value="">Any distance</option><option value="5">Within 5 km</option><option value="10">Within 10 km</option><option value="25">Within 25 km</option><option value="50">Within 50 km</option></select></label>}</div>}
     <div className="search-panel"><label className="search-main"><Search size={19}/><input aria-label="Search musicians" placeholder="Search musicians, instruments, or styles" value={search} onChange={event=>setSearch(event.target.value)}/></label><span className="search-divider"/><label className="select-field"><Music2 size={17}/><select aria-label="Filter by instrument" value={instrument} onChange={event=>setInstrument(event.target.value)}><option value="">All instruments</option>{(instruments.data||[]).map((item:Instrument)=><option value={item.slug} key={item.id}>{item.name}</option>)}</select><ChevronDown size={14}/></label><span className="search-divider"/><label className="select-field"><MapPin size={17}/><input aria-label="Search by city" value={location} onChange={event=>setLocation(event.target.value)} placeholder="City or area"/></label></div>
-    <div className="results-toolbar"><span>{query.data?.pages[0]?.count??0} musicians found</span><div className="toolbar-filters"><label><SlidersHorizontal size={15}/><span>Experience</span><select aria-label="Minimum experience" value={min} onChange={event=>setMin(event.target.value)}><option value="">Any level</option><option value="3">3+ years</option><option value="5">5+ years</option><option value="10">10+ years</option></select></label><label>Sort by <select aria-label="Sort musicians" value={sort} onChange={event=>setSort(event.target.value)}><option value="distance" disabled={!coordinates}>Nearest</option><option value="-created_at">Newest</option><option value="years_experience">Experience</option><option value="-years_experience">Most experienced</option></select></label></div></div>
+    <div className="results-toolbar"><span>{query.data?.pages[0]?.count??0} musicians found</span><div className="toolbar-filters"><label><SlidersHorizontal size={15}/><span>Experience</span><select aria-label="Minimum experience" value={min} onChange={event=>setMin(event.target.value)}><option value="">Any level</option><option value="3">3+ years</option><option value="5">5+ years</option><option value="10">10+ years</option></select></label><label>Sort by <select aria-label="Sort musicians" value={sort} onChange={event=>setSort(event.target.value)}><option value="distance" disabled={!coordinates}>Nearest</option><option value="-years_experience">Most experience</option><option value="-created_at">Newest</option><option value="">All</option></select></label></div></div>
     {query.isLoading?<div className="card-grid">{[1,2,3].map(number=><div className="skeleton-card" key={number}/>)}</div>:query.isError?<div className="error-banner">{errorMessage(query.error)}</div>:query.data?.pages.some(page=>page.results.length)?<div className="card-grid">{query.data.pages.flatMap(page=>page.results).map((musician:Musician)=><MusicianCard m={musician} key={musician.id}/>)}</div>:<Empty title={radius?'No musicians found within this distance':'No musicians found yet'} description="Try a wider distance, another city, or different filters. Musicians without location coordinates remain available in the normal city search."/>}
     {query.hasNextPage&&<button className="button button-outline load-more" disabled={query.isFetchingNextPage} onClick={()=>query.fetchNextPage()}>{query.isFetchingNextPage?'Loading…':'Load more musicians'} <ArrowRight size={15}/></button>}
   </section>;
@@ -98,4 +98,4 @@ export function Profile({preview=false}:{preview?:boolean}={}){
   </section>{!preview&&booking&&<BookingForm m={m} close={()=>setBooking(false)}/>}</>
 }
 export function About(){return <section className="story-page"><PageHeading eyebrow="ABOUT INSTRO" title="A better way to find your sound." description="Instro brings instrumentalists and the people who need their talent together in one focused place."/><div className="story-panel"><span className="story-symbol"><Music2 size={40}/></span><div><span className="eyebrow">OUR PURPOSE</span><h2>Every great performance starts with the right people.</h2><p>From a church service to a recording session, finding the right instrumentalist should feel simple. Instro gives musicians a dedicated space to show their craft and gives clients a direct way to discover, listen, and send a booking request.</p></div></div><div className="story-values"><div><span>01</span><h3>Play is the point.</h3><p>Instro is built exclusively for instrumentalists and people looking to hire them.</p></div><div><span>02</span><h3>Show, don't just tell.</h3><p>A musician's profile brings their instruments, experience, and playing together.</p></div><div><span>03</span><h3>Keep the connection direct.</h3><p>Clients and musicians can manage booking requests clearly from their accounts.</p></div></div></section>}
-export function Contact(){return <section className="contact-page"><PageHeading eyebrow="CONTACT" title="Let's talk music." description="Have a question about Instro, your profile, or a booking? We'd be glad to hear from you."/><div className="contact-panel"><span className="step-icon"><Music2/></span><div><h2>Get in touch.</h2><p>For support and general questions, email us at</p><a href="mailto:hello@instro.example" className="contact-email">hello@instro.example <ArrowUpRight size={16}/></a><small>Update this address in the frontend before launch.</small></div></div></section>}
+export function Contact(){return <section className="contact-page"><PageHeading eyebrow="CONTACT" title="Let's talk music." description="Have a question about Instro, your profile, or a booking? We'd be glad to hear from you."/><div className="contact-panel"><span className="step-icon"><Music2/></span><div><h2>Get in touch.</h2><p>For customer support and general questions, email us at</p><a href="mailto:instrosupport@gmail.com" className="contact-email">instrosupport@gmail.com <ArrowUpRight size={16}/></a></div></div></section>}

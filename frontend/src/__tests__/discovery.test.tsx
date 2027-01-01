@@ -38,3 +38,43 @@ describe('musician discovery location',()=>{
     expect(await screen.findByText('2.4 km away')).toBeInTheDocument();
   });
 });
+
+describe('musician discovery sorting',()=>{
+  it('offers Most experience, Newest and All and sends only the selected ordering',async()=>{
+    const get=vi.spyOn(api,'get').mockResolvedValue({data:{results:[],count:0,next:null}} as never);
+    renderDiscover();
+    const sort=await screen.findByRole('combobox',{name:'Sort musicians'});
+    expect(Array.from(sort.querySelectorAll('option')).map(option=>[option.value,option.textContent])).toEqual([
+      ['distance','Nearest'],
+      ['-years_experience','Most experience'],
+      ['-created_at','Newest'],
+      ['','All'],
+    ]);
+    expect(screen.getByRole('option',{name:'Nearest'})).toBeDisabled();
+    expect(sort).toHaveValue('');
+
+    fireEvent.change(sort,{target:{value:'-years_experience'}});
+    await waitFor(()=>expect(get).toHaveBeenCalledWith(expect.stringContaining('ordering=-years_experience')));
+    fireEvent.change(sort,{target:{value:'-created_at'}});
+    await waitFor(()=>expect(get).toHaveBeenCalledWith(expect.stringContaining('ordering=-created_at')));
+    fireEvent.change(sort,{target:{value:''}});
+    await waitFor(()=>expect(get.mock.calls[get.mock.calls.length-1]?.[0]).not.toContain('ordering='));
+  });
+
+  it('keeps Nearest only for nearby search and omits ordering when All is selected',async()=>{
+    vi.spyOn(api,'get').mockResolvedValue({data:{results:[],count:0,next:null}} as never);
+    const post=vi.spyOn(api,'post').mockResolvedValue({data:{results:[nearbyMusician],count:1,next:null}} as never);
+    Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition:(success:(position:{coords:{latitude:number;longitude:number}})=>void)=>success({coords:{latitude:5.6037,longitude:-0.187}})}});
+    renderDiscover();
+    fireEvent.click(await screen.findByRole('button',{name:/Use my location/}));
+    const sort=screen.getByRole('combobox',{name:'Sort musicians'});
+    expect(screen.getByRole('option',{name:'Nearest'})).not.toBeDisabled();
+    expect(sort).toHaveValue('distance');
+    await waitFor(()=>expect(post).toHaveBeenCalledWith('/musicians/nearby/?page=1',expect.objectContaining({ordering:'distance'})));
+    fireEvent.change(sort,{target:{value:''}});
+    await waitFor(()=>expect((post.mock.calls[post.mock.calls.length-1]?.[1] as Record<string,unknown>).ordering).toBeUndefined());
+    fireEvent.click(screen.getByRole('button',{name:/Clear current location/}));
+    expect(screen.getByRole('option',{name:'Nearest'})).toBeDisabled();
+    expect(sort).toHaveValue('');
+  });
+});

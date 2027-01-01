@@ -47,4 +47,12 @@ describe('application routes',()=>{
     renderAt('/this-route-does-not-exist');
     expect(await screen.findByRole('heading',{name:'Page not found'})).toBeInTheDocument();
   });
+
+  it('shows the official Instro support email on the contact page',async()=>{
+    vi.spyOn(api,'get').mockResolvedValue({data:{results:[]}} as never);
+    renderAt('/contact');
+    const email=await screen.findByRole('link',{name:/instrosupport@gmail.com/});
+    expect(email).toHaveAttribute('href','mailto:instrosupport@gmail.com');
+    expect(screen.queryByText(/Update this address/)).not.toBeInTheDocument();
+  });
 });
