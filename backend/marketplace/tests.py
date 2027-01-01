@@ -6,7 +6,7 @@ from django.db import transaction
 from rest_framework.test import APITestCase
 from unittest.mock import patch
 from accounts.models import User
-from .models import Instrument, MusicianProfile, MusicianInstrument, Booking
+from .models import Instrument, MusicianProfile, MusicianInstrument, MusicianDemoVideo, Booking
 from .models import MAX_DEMO_UPLOAD_BYTES
 from .storage import StorageAuthorizationError
 from .location import haversine_km
@@ -315,3 +315,74 @@ class BookingOfferedFeeTests(InstroApiTests):
         self.assertEqual(detail.data['currency'],'NGN')
         with self.assertRaises(Exception):
             with transaction.atomic(): Booking.objects.filter(pk=created.data['id']).update(offered_fee=Decimal('0.00'))
+
+class PublicProfilePreviewTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.client.defaults['REMOTE_ADDR']='127.0.0.1'
+        self.piano=Instrument.objects.create(name='Piano',slug='piano')
+        self.drums=Instrument.objects.create(name='Drums',slug='drums')
+        self.musician=User.objects.create_user(username='keys@example.com',email='keys@example.com',password='StrongPassword#8',role='musician',display_name='Keys Pro')
+        self.profile=MusicianProfile.objects.create(user=self.musician,primary_instrument=self.piano,years_experience=8,bio='Experienced pianist for live events and recording sessions.',city='Accra',country='Ghana',avatar_url='https://storage.test/avatars/keys.webp',latitude='5.603700',longitude='-0.187000')
+        self.profile.instruments.set([self.piano,self.drums])
+        MusicianInstrument.objects.filter(profile=self.profile,instrument=self.piano).update(is_primary=True)
+        MusicianDemoVideo.objects.create(profile=self.profile,storage_path=f'users/{self.musician.id}/demo.mp4',content_type='video/mp4',size_bytes=1000,duration_seconds=30)
+        self.other_musician=User.objects.create_user(username='other@example.com',email='other@example.com',password='StrongPassword#8',role='musician',display_name='Other Drummer')
+        self.other_profile=MusicianProfile.objects.create(user=self.other_musician,primary_instrument=self.drums,years_experience=3,bio='A different musician on the platform.',city='Kumasi',country='Ghana')
+        self.other_profile.instruments.set([self.drums])
+        MusicianInstrument.objects.filter(profile=self.other_profile,instrument=self.drums).update(is_primary=True)
+        self.client_user=User.objects.create_user(username='host@example.com',email='host@example.com',password='StrongPassword#8',role='client',display_name='Event Host')
+    def auth(self,user):
+        response=self.client.post('/api/v1/auth/token/',{'email':user.email,'password':'StrongPassword#8'},format='json')
+        self.assertEqual(response.status_code,200)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.data['access']}")
+    def test_musician_preview_uses_own_public_serializer_data(self):
+        self.auth(self.musician)
+        with patch('marketplace.storage.signed_read_url',return_value='https://storage.test/signed-demo'):
+            preview=self.client.get('/api/v1/musicians/me/profile/')
+        self.assertEqual(preview.status_code,200)
+        data=preview.data
+        self.assertEqual(data['display_name'],'Keys Pro')
+        self.assertEqual(data['bio'],self.profile.bio)
+        self.assertEqual(data['city'],'Accra')
+        self.assertEqual(data['country'],'Ghana')
+        self.assertEqual(data['years_experience'],8)
+        self.assertEqual(data['avatar_url'],self.profile.avatar_url)
+        self.assertEqual(data['primary_instrument']['name'],'Piano')
+        self.assertEqual({i['name'] for i in data['instruments']},{'Piano','Drums'})
+        self.assertTrue(data['profile_complete'])
+        self.assertEqual(data['demo_video_url'],'https://storage.test/signed-demo')
+        self.assertNotIn('latitude',data)
+        self.assertNotIn('longitude',data)
+        self.assertNotIn('is_active',data)
+        self.auth(self.client_user)
+        public=self.client.get(f'/api/v1/musicians/{self.profile.id}/')
+        self.assertEqual(public.status_code,200)
+        self.assertEqual(set(data),set(public.data))
+        for key in data:
+            if key!='demo_video_url': self.assertEqual(data[key],public.data[key],key)
+    def test_preview_works_with_no_profile_and_incomplete_profile(self):
+        empty_user=User.objects.create_user(username='new@example.com',email='new@example.com',password='StrongPassword#8',role='musician',display_name='New Musician')
+        self.auth(empty_user)
+        self.assertEqual(self.client.get('/api/v1/musicians/me/profile/').status_code,200)
+        self.assertIsNone(self.client.get('/api/v1/musicians/me/profile/').data)
+        MusicianProfile.objects.create(user=empty_user,primary_instrument=self.piano,years_experience=0,bio='',city='',country='')
+        response=self.client.get('/api/v1/musicians/me/profile/')
+        self.assertEqual(response.status_code,200)
+        self.assertFalse(response.data['profile_complete'])
+        self.assertEqual(response.data['display_name'],'New Musician')
+    def test_preview_endpoint_is_musician_only_and_marketplace_stays_client_only(self):
+        self.assertEqual(self.client.get('/api/v1/musicians/me/profile/').status_code,401)
+        self.auth(self.client_user)
+        self.assertEqual(self.client.get('/api/v1/musicians/me/profile/').status_code,403)
+        self.auth(self.musician)
+        for url,method in (('/api/v1/musicians/','get'),('/api/v1/musicians/nearby/','post'),(f'/api/v1/musicians/{self.other_profile.id}/','get')):
+            response=getattr(self.client,method)(url,{'latitude':0,'longitude':0} if method=='post' else None,format='json')
+            self.assertIn(response.status_code,(401,403))
+        payload={'musician_id':self.other_profile.id,'client_name':'Event Host','event_name':'Show','event_type':'concert','event_date':(timezone.localdate()+timedelta(days=5)).isoformat(),'start_time':'18:00','end_time':'21:00','location':'Accra','offered_fee':'5000.00','currency':'NGN'}
+        self.assertEqual(self.client.post('/api/v1/bookings/',payload,format='json').status_code,403)
+        self.assertEqual(Booking.objects.count(),0)
+        preview=self.client.get('/api/v1/musicians/me/profile/')
+        self.assertEqual(preview.status_code,200)
+        self.assertEqual(preview.data['display_name'],'Keys Pro')
+        self.assertNotEqual(preview.data['display_name'],'Other Drummer')
