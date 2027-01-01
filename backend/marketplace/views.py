@@ -17,7 +17,7 @@ logger=logging.getLogger(__name__)
 class IsMusician(permissions.BasePermission):
     def has_permission(self,r,v): return bool(r.user.is_authenticated and r.user.role=='musician' and not r.user.is_suspended)
 class IsClient(permissions.BasePermission):
-    message='Only clients can submit booking requests.'
+    message='Only clients can access this resource.'
     def has_permission(self,r,v): return bool(r.user.is_authenticated and r.user.role=='client' and not r.user.is_suspended)
 class UploadThrottle(UserRateThrottle):
     rate='10/hour'
@@ -37,7 +37,7 @@ class UploadThrottle(UserRateThrottle):
         self.cache.set(self.key,self.history,self.duration)
 class InstrumentViewSet(viewsets.ReadOnlyModelViewSet): queryset=Instrument.objects.filter(is_active=True); serializer_class=InstrumentSerializer; permission_classes=[permissions.AllowAny]
 class MusicianViewSet(viewsets.ReadOnlyModelViewSet):
-    serializer_class=MusicianSerializer; permission_classes=[permissions.AllowAny]; search_fields=['user__display_name','primary_instrument__name','instruments__name','city','country']; ordering_fields=['created_at','years_experience']; ordering='-created_at'; filterset_fields=['primary_instrument__slug','country','city']
+    serializer_class=MusicianSerializer; permission_classes=[IsClient]; search_fields=['user__display_name','primary_instrument__name','instruments__name','city','country']; ordering_fields=['created_at','years_experience']; ordering='-created_at'; filterset_fields=['primary_instrument__slug','country','city']
     def get_queryset(self):
         qs=MusicianProfile.objects.filter(is_active=True,user__role='musician',user__is_active=True,user__is_suspended=False,user__display_name__gt='',bio__gt='',city__gt='',country__gt='',instruments__isnull=False).select_related('user','primary_instrument').prefetch_related('instruments').distinct()
         min_years=self.request.query_params.get('min_years'); max_years=self.request.query_params.get('max_years')

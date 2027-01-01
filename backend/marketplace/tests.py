@@ -30,9 +30,11 @@ class InstroApiTests(APITestCase):
         response=self.client.post('/api/v1/auth/register/',{'username':'new@example.com','email':'new@example.com','display_name':'New Client','password':'ValidPassword#33','role':'client'},format='json'); self.assertEqual(response.status_code,201)
         token=self.client.post('/api/v1/auth/token/',{'email':'new@example.com','password':'ValidPassword#33'},format='json'); self.assertEqual(token.status_code,200); self.assertIn('refresh',token.data); self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.data['access']}"); self.assertEqual(self.client.get('/api/v1/auth/me/').status_code,200)
     def test_discovery_filters_to_complete_profiles(self):
+        self.auth(self.client_user)
         response=self.client.get('/api/v1/musicians/'); self.assertEqual(response.status_code,200); self.assertEqual(response.data['count'],1); self.assertEqual(response.data['results'][0]['primary_instrument']['name'],'Piano')
     def test_client_profile_is_not_listed_or_retrievable_as_a_musician(self):
         client_profile=self.add_musician_profile('client-profile',role='client')
+        self.auth(self.client_user)
         listing=self.client.get('/api/v1/musicians/')
         self.assertEqual(listing.status_code,200)
         self.assertEqual([item['id'] for item in listing.data['results']],[self.profile.id])
@@ -44,6 +46,7 @@ class InstroApiTests(APITestCase):
         far=self.add_musician_profile('far-musician',latitude='0.100000',longitude='0.000000')
         from .models import MusicianDemoVideo
         MusicianDemoVideo.objects.create(profile=near,storage_path=f'users/{near.user_id}/demo.mp4',content_type='video/mp4',size_bytes=1000,duration_seconds=30)
+        self.auth(self.client_user)
         with patch('marketplace.storage.signed_read_url') as signed_read_url:
             response=self.client.post('/api/v1/musicians/nearby/',{'latitude':0,'longitude':0},format='json')
         signed_read_url.assert_not_called()
@@ -57,14 +60,26 @@ class InstroApiTests(APITestCase):
     def test_nearby_radius_preserves_instrument_city_and_experience_filters(self):
         near=self.add_musician_profile('near-piano',latitude='0.010000',longitude='0.000000')
         self.add_musician_profile('far-piano',latitude='0.100000',longitude='0.000000')
+        self.auth(self.client_user)
         response=self.client.post('/api/v1/musicians/nearby/',{'latitude':0,'longitude':0,'within_km':'5','instrument':'piano','city':'Acc','min_years':3},format='json')
         self.assertEqual(response.status_code,200)
         self.assertEqual([item['id'] for item in response.data['results']],[near.id])
     def test_nearby_search_rejects_invalid_coordinates_and_radius(self):
+        self.auth(self.client_user)
         bad_coords=self.client.post('/api/v1/musicians/nearby/',{'latitude':91,'longitude':0},format='json')
         bad_radius=self.client.post('/api/v1/musicians/nearby/',{'latitude':0,'longitude':0,'within_km':'15'},format='json')
         self.assertEqual(bad_coords.status_code,400)
         self.assertEqual(bad_radius.status_code,400)
+    def test_only_authenticated_clients_can_access_marketplace_discovery_and_profiles(self):
+        for url,method in (('/api/v1/musicians/','get'),('/api/v1/musicians/nearby/','post'),(f'/api/v1/musicians/{self.profile.id}/','get')):
+            response=getattr(self.client,method)(url,{'latitude':0,'longitude':0} if method=='post' else None,format='json')
+            self.assertIn(response.status_code,(401,403))
+        self.auth(self.musician)
+        for url,method in (('/api/v1/musicians/','get'),('/api/v1/musicians/nearby/','post'),(f'/api/v1/musicians/{self.profile.id}/','get')):
+            response=getattr(self.client,method)(url,{'latitude':0,'longitude':0} if method=='post' else None,format='json')
+            self.assertEqual(response.status_code,403)
+        self.auth(self.client_user)
+        self.assertEqual(self.client.get(f'/api/v1/musicians/{self.profile.id}/').status_code,200)
     def test_distance_calculation_and_missing_coordinates(self):
         self.assertAlmostEqual(haversine_km(0,0,0,1),111.2,places=1)
         self.assertIsNone(haversine_km(0,0,None,None))
@@ -78,7 +93,7 @@ class InstroApiTests(APITestCase):
             payload=self.payload(); payload['musician_id']=profile.id
             response=self.client.post('/api/v1/bookings/',payload,format='json')
             self.assertEqual(response.status_code,403)
-            self.assertEqual(response.data['detail'],'Only clients can submit booking requests.')
+            self.assertEqual(response.data['detail'],'Only clients can access this resource.')
         self.assertEqual(Booking.objects.count(),0)
     def test_unauthenticated_user_cannot_create_booking(self):
         response=self.client.post('/api/v1/bookings/',self.payload(),format='json')
@@ -90,6 +105,18 @@ class InstroApiTests(APITestCase):
         payload=self.payload(); payload['musician_id']=client_profile.id
         response=self.client.post('/api/v1/bookings/',payload,format='json')
         self.assertEqual(response.status_code,400)
+        self.assertEqual(Booking.objects.count(),0)
+    def test_client_cannot_book_themselves_or_another_client_and_role_is_immutable(self):
+        own=self.add_musician_profile('client-own-profile',role='client')
+        other=self.add_musician_profile('client-other-profile',role='client')
+        self.auth(self.client_user)
+        for profile in (own,other):
+            payload=self.payload(); payload['musician_id']=profile.id
+            self.assertEqual(self.client.post('/api/v1/bookings/',payload,format='json').status_code,400)
+        response=self.client.patch('/api/v1/auth/me/',{'role':'musician','display_name':'New Name'},format='json')
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.data['role'],'client')
+        self.client_user.refresh_from_db(); self.assertEqual(self.client_user.role,'client')
         self.assertEqual(Booking.objects.count(),0)
     def test_musician_declines_and_booking_is_private(self):
         self.auth(self.client_user); created=self.client.post('/api/v1/bookings/',self.payload(),format='json'); self.auth(self.other); self.assertEqual(self.client.get(f"/api/v1/bookings/{created.data['id']}/").status_code,404)

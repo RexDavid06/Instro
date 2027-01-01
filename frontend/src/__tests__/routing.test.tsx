@@ -29,6 +29,20 @@ describe('application routes',()=>{
     expect(await screen.findByRole('heading',{name:/meet your next musician/i})).toBeInTheDocument();
   });
 
+  it('redirects a musician away from discovery and removes marketplace navigation',async()=>{
+    localStorage.setItem('instro_access','musician-token');
+    vi.spyOn(api,'get').mockImplementation((url)=>url==='/auth/me/'?Promise.resolve({data:{id:2,username:'player',email:'player@example.com',display_name:'Player',role:'musician'}}) as never:Promise.resolve({data:{results:[]}}) as never);
+    renderAt('/discover');
+    expect(await screen.findByRole('heading',{name:/welcome back/i})).toBeInTheDocument();
+    expect(screen.queryByRole('link',{name:/find musicians/i})).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox',{name:/search musicians/i})).not.toBeInTheDocument();
+  });
+
+  it('redirects unauthenticated discovery visits to login',async()=>{
+    renderAt('/musicians/42');
+    expect(await screen.findByRole('heading',{name:/good to have you back/i})).toBeInTheDocument();
+  });
+
   it('shows a Not Found page for an invalid route without redirecting',async()=>{
     renderAt('/this-route-does-not-exist');
     expect(await screen.findByRole('heading',{name:'Page not found'})).toBeInTheDocument();
